@@ -12,6 +12,8 @@
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
 use ort::session::Session;
@@ -35,6 +37,9 @@ pub struct MusicSeparationOptions {
     pub threads: usize,
     pub chunk_seconds: f64,
     pub hop_seconds: f64,
+    /// Cooperative cancellation flag checked before each window and during
+    /// the final pass.
+    pub cancel: Option<Arc<AtomicBool>>,
 }
 
 impl Default for MusicSeparationOptions {
@@ -43,6 +48,7 @@ impl Default for MusicSeparationOptions {
             threads: 4,
             chunk_seconds: CHUNK_SECONDS,
             hop_seconds: HOP_SECONDS,
+            cancel: None,
         }
     }
 }
@@ -104,8 +110,6 @@ impl BsRoformerModel {
         }
 
         let length = stereo.channels[0].len();
-        let stft = Stft::new_unnormalized(N_FFT, HOP);
-        let starts = chunk_starts(length, hop_samples);
 
         let temp_directory = outputs[0]
             .parent()
@@ -113,51 +117,17 @@ impl BsRoformerModel {
             .unwrap_or_else(|| Path::new("."));
         let temp_files = TempStemFiles::new(temp_directory);
         let mut writer = TempStemWriter::create(temp_files.paths())?;
+        let cancel = options.cancel.as_deref();
 
-        for (chunk_index, start) in starts.iter().copied().enumerate() {
-            let end = (start + chunk_samples).min(length);
-            let valid = end - start;
-            let fade_in = if start > 0 { hop_samples } else { 0 };
-            let fade_out = if end < length { hop_samples } else { 0 };
-            let fade = fade_window(chunk_samples, fade_in, fade_out);
-            let mut segments = Vec::with_capacity(2);
-            for samples in stereo.channels.iter().take(2) {
-                let mut segment = vec![0f32; chunk_samples];
-                segment[..valid].copy_from_slice(&samples[start..end]);
-                segments.push(segment);
-            }
-
-            let specs: Vec<_> = segments
-                .iter()
-                .map(|segment| stft.forward(segment))
-                .collect();
-            let (out_real, out_imag) = self.run_chunk(&specs)?;
-
-            let mut weighted: [[Vec<f32>; 2]; STEMS] =
-                std::array::from_fn(|_| [Vec::new(), Vec::new()]);
-            for stem in 0..STEMS {
-                for channel in 0..2 {
-                    let samples = stft.inverse_from_spectrum(
-                        &specs[channel],
-                        &out_real[stem][channel],
-                        &out_imag[stem][channel],
-                        chunk_samples,
-                    );
-                    weighted[stem][channel] = (0..valid).map(|i| samples[i] * fade[i]).collect();
-                }
-            }
-            let weighted_refs: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
-                std::array::from_fn(|channel| weighted[stem][channel].as_slice())
-            });
-
-            let flush_end = (start + hop_samples).min(length);
-            let flush_len = flush_end - start;
-            writer.push_chunk(&weighted_refs, &fade[..valid], flush_len)?;
-
-            // The model is offline; report progress after every window.
-            let fraction = (chunk_index + 1) as f32 / starts.len() as f32;
-            progress(fraction, "Separating music");
-        }
+        separate_windows(
+            &stereo.channels,
+            chunk_samples,
+            hop_samples,
+            &mut writer,
+            cancel,
+            progress,
+            |specs| self.run_chunk(specs),
+        )?;
 
         let raw_peaks = writer.finish()?;
         let peaks = write_final_outputs(
@@ -166,6 +136,7 @@ impl BsRoformerModel {
             length,
             outputs,
             MUSIC_SAMPLE_RATE,
+            cancel,
         )?;
         Ok(peaks)
     }
@@ -225,6 +196,80 @@ impl BsRoformerModel {
         }
         Ok((out_real, out_imag))
     }
+}
+
+fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<()> {
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        bail!("music separation cancelled");
+    }
+    Ok(())
+}
+
+/// Stream every 8-second window through the model while overlap-adding into
+/// the temporary stems. `run_chunk` is called only after the cancellation
+/// check so a cancelled job never invokes inference.
+fn separate_windows<F>(
+    channels: &[Vec<f32>],
+    chunk_samples: usize,
+    hop_samples: usize,
+    writer: &mut TempStemWriter,
+    cancel: Option<&AtomicBool>,
+    progress: &mut F,
+    mut run_chunk: impl FnMut(&[crate::stft::Spectrum]) -> Result<(StemSpectra, StemSpectra)>,
+) -> Result<()>
+where
+    F: FnMut(f32, &str),
+{
+    let length = channels.first().map(Vec::len).unwrap_or(0);
+    let stft = Stft::new_unnormalized(N_FFT, HOP);
+    let starts = chunk_starts(length, hop_samples);
+
+    for (chunk_index, start) in starts.iter().copied().enumerate() {
+        check_cancelled(cancel)?;
+        let end = (start + chunk_samples).min(length);
+        let valid = end - start;
+        let fade_in = if start > 0 { hop_samples } else { 0 };
+        let fade_out = if end < length { hop_samples } else { 0 };
+        let fade = fade_window(chunk_samples, fade_in, fade_out);
+        let mut segments = Vec::with_capacity(2);
+        for samples in channels.iter().take(2) {
+            let mut segment = vec![0f32; chunk_samples];
+            segment[..valid].copy_from_slice(&samples[start..end]);
+            segments.push(segment);
+        }
+
+        let specs: Vec<_> = segments
+            .iter()
+            .map(|segment| stft.forward(segment))
+            .collect();
+        let (out_real, out_imag) = run_chunk(&specs)?;
+
+        let mut weighted: [[Vec<f32>; 2]; STEMS] =
+            std::array::from_fn(|_| [Vec::new(), Vec::new()]);
+        for stem in 0..STEMS {
+            for channel in 0..2 {
+                let samples = stft.inverse_from_spectrum(
+                    &specs[channel],
+                    &out_real[stem][channel],
+                    &out_imag[stem][channel],
+                    chunk_samples,
+                );
+                weighted[stem][channel] = (0..valid).map(|i| samples[i] * fade[i]).collect();
+            }
+        }
+        let weighted_refs: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+            std::array::from_fn(|channel| weighted[stem][channel].as_slice())
+        });
+
+        let flush_end = (start + hop_samples).min(length);
+        let flush_len = flush_end - start;
+        writer.push_chunk(&weighted_refs, &fade[..valid], flush_len)?;
+
+        // The model is offline; report progress after every window.
+        let fraction = (chunk_index + 1) as f32 / starts.len() as f32;
+        progress(fraction, "Separating music");
+    }
+    Ok(())
 }
 
 const TEMP_STEM_NAMES: [&str; STEMS] = [".drums.f32", ".bass.f32", ".other.f32", ".vocals.f32"];
@@ -421,11 +466,14 @@ fn write_final_outputs(
     frames: usize,
     outputs: [&Path; 4],
     sample_rate: u32,
+    cancel: Option<&AtomicBool>,
 ) -> Result<[f32; STEMS]> {
     let gain = common_peak_gain(&raw_peaks);
     let mut bytes = vec![0u8; FINAL_BLOCK_FRAMES * 2 * std::mem::size_of::<f32>()];
     let mut samples = Vec::with_capacity(FINAL_BLOCK_FRAMES * 2);
+    check_cancelled(cancel)?;
     for stem in 0..STEMS {
+        check_cancelled(cancel)?;
         let source = File::open(&temp_paths[stem]).with_context(|| {
             format!(
                 "could not open temporary stem {}",
@@ -436,6 +484,7 @@ fn write_final_outputs(
         let mut writer = Pcm16Writer::create(outputs[stem], 2, sample_rate)?;
         let mut remaining = frames;
         while remaining > 0 {
+            check_cancelled(cancel)?;
             let block_frames = remaining.min(FINAL_BLOCK_FRAMES);
             let byte_count = block_frames * 2 * std::mem::size_of::<f32>();
             reader
@@ -597,6 +646,91 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_separation_stops_before_inference_and_cleans_temp_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let cancel = Arc::new(AtomicBool::new(true));
+        let channels = vec![vec![0.0f32; 44_100 * 8]; 2];
+
+        let temp_paths = {
+            let temp_files = TempStemFiles::new(directory.path());
+            let paths = temp_files.paths().clone();
+            let result = (|| -> Result<()> {
+                let mut writer = TempStemWriter::create(temp_files.paths())?;
+                for path in temp_files.paths() {
+                    assert!(path.exists());
+                }
+                separate_windows(
+                    &channels,
+                    (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64) as usize,
+                    (HOP_SECONDS * MUSIC_SAMPLE_RATE as f64) as usize,
+                    &mut writer,
+                    Some(cancel.as_ref()),
+                    &mut |_, _| {},
+                    |_| bail!("inference ran despite cancellation"),
+                )
+            })();
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("music separation cancelled"), "{error}");
+            paths
+        };
+
+        for path in &temp_paths {
+            assert!(!path.exists(), "temp file remained: {}", path.display());
+        }
+    }
+
+    #[test]
+    fn cancelled_final_pass_stops_before_writing_outputs_and_cleans_temp_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let outputs = [
+            directory.path().join("drums.wav"),
+            directory.path().join("bass.wav"),
+            directory.path().join("other.wav"),
+            directory.path().join("vocals.wav"),
+        ];
+        let output_refs = [
+            outputs[0].as_path(),
+            outputs[1].as_path(),
+            outputs[2].as_path(),
+            outputs[3].as_path(),
+        ];
+        let cancel = AtomicBool::new(true);
+
+        let temp_paths = {
+            let temp_files = TempStemFiles::new(directory.path());
+            let paths = temp_files.paths().clone();
+            let result = (|| -> Result<[f32; 4]> {
+                let mut writer = TempStemWriter::create(temp_files.paths())?;
+                let weighted_data: [[Vec<f32>; 2]; STEMS] =
+                    std::array::from_fn(|_| [vec![0.25; 4], vec![0.25; 4]]);
+                let weighted: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+                    std::array::from_fn(|channel| weighted_data[stem][channel].as_slice())
+                });
+                writer.push_chunk(&weighted, &[1.0; 4], 4)?;
+                let peaks = writer.finish()?;
+                write_final_outputs(
+                    temp_files.paths(),
+                    peaks,
+                    4,
+                    output_refs,
+                    MUSIC_SAMPLE_RATE,
+                    Some(&cancel),
+                )
+            })();
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("music separation cancelled"), "{error}");
+            paths
+        };
+
+        for path in &temp_paths {
+            assert!(!path.exists(), "temp file remained: {}", path.display());
+        }
+        for output in &outputs {
+            assert!(!output.exists(), "output was created: {}", output.display());
+        }
+    }
+
+    #[test]
     fn streaming_output_rejects_non_finite_and_cleans_temp() {
         let directory = tempfile::tempdir().unwrap();
         let outputs = [
@@ -628,7 +762,14 @@ mod tests {
                 });
                 writer.push_chunk(&weighted, &[1.0; 4], 4)?;
                 let peaks = writer.finish()?;
-                write_final_outputs(temp_files.paths(), peaks, 4, output_refs, MUSIC_SAMPLE_RATE)
+                write_final_outputs(
+                    temp_files.paths(),
+                    peaks,
+                    4,
+                    output_refs,
+                    MUSIC_SAMPLE_RATE,
+                    None,
+                )
             })();
             let error = result.unwrap_err().to_string();
             assert!(error.contains("non-finite"), "{error}");
@@ -680,6 +821,7 @@ mod tests {
                 2,
                 output_refs,
                 MUSIC_SAMPLE_RATE,
+                None,
             )
             .unwrap();
             (peaks, temp_paths)

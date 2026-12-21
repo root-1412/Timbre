@@ -292,11 +292,25 @@ async fn preflight_separation(
         }
 
         let hardware = state.hardware();
-        let workspace = preflight::separation_workspace_mb(duration.unwrap_or(0.0));
+        let duration_secs = duration.unwrap_or(0.0);
+        let (workspace, required_ram_mb) = if entry.task == Task::Music4Stem {
+            (
+                preflight::music_separation_workspace_mb(duration_secs),
+                entry
+                    .requirements
+                    .min_ram_mb
+                    .max(preflight::music_separation_ram_mb(duration_secs)),
+            )
+        } else {
+            (
+                preflight::separation_workspace_mb(duration_secs),
+                entry.requirements.min_ram_mb,
+            )
+        };
         issues.extend(preflight::check(PreflightInput {
             required_disk_mb: workspace.max(entry.requirements.min_free_disk_mb),
             free_disk_mb: hardware.free_disk_mb,
-            required_ram_mb: entry.requirements.min_ram_mb,
+            required_ram_mb,
             available_ram_mb: hardware.available_ram_mb,
         }));
 
@@ -783,6 +797,7 @@ async fn run_music_separation(
             .map_err(|error| error.to_string())?;
         let options = MusicSeparationOptions {
             threads,
+            cancel: None,
             ..MusicSeparationOptions::default()
         };
         let output_paths = [

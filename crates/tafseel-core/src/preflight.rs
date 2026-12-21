@@ -60,6 +60,28 @@ pub fn separation_workspace_mb(duration_secs: f64) -> u64 {
     (duration_secs * MB_PER_SECOND).ceil() as u64 + HEADROOM_MB
 }
 
+/// Disk needed for BS-RoFormer 4-stem separation: the decoded input, the
+/// temporary f32 stems and the four pcm16 output stems, plus headroom.
+pub fn music_separation_workspace_mb(duration_secs: f64) -> u64 {
+    const MB_PER_SECOND: f64 = 2.5;
+    const HEADROOM_MB: u64 = 512;
+    if !duration_secs.is_finite() || duration_secs <= 0.0 {
+        return HEADROOM_MB;
+    }
+    (duration_secs * MB_PER_SECOND).ceil() as u64 + HEADROOM_MB
+}
+
+/// RAM needed to hold the decoded input and the streaming working set during
+/// BS-RoFormer 4-stem separation.
+pub fn music_separation_ram_mb(duration_secs: f64) -> u64 {
+    const MB_PER_SECOND: f64 = 0.4;
+    const HEADROOM_MB: u64 = 512;
+    if !duration_secs.is_finite() || duration_secs <= 0.0 {
+        return HEADROOM_MB;
+    }
+    (duration_secs * MB_PER_SECOND).ceil() as u64 + HEADROOM_MB
+}
+
 /// Check the resources a job needs against what the machine has.
 pub fn check(input: PreflightInput) -> Vec<PreflightIssue> {
     let mut issues = Vec::new();
@@ -151,5 +173,33 @@ mod tests {
         assert_eq!(separation_workspace_mb(0.0), 512);
         assert_eq!(separation_workspace_mb(-5.0), 512);
         assert_eq!(separation_workspace_mb(f64::NAN), 512);
+    }
+
+    #[test]
+    fn music_workspace_scales_with_duration() {
+        assert_eq!(music_separation_workspace_mb(600.0), 2_012);
+        assert_eq!(music_separation_workspace_mb(0.0), 512);
+        assert_eq!(music_separation_workspace_mb(-5.0), 512);
+        assert_eq!(music_separation_workspace_mb(f64::NAN), 512);
+    }
+
+    #[test]
+    fn music_ram_scales_with_duration() {
+        assert_eq!(music_separation_ram_mb(600.0), 752);
+        assert_eq!(music_separation_ram_mb(0.0), 512);
+        assert_eq!(music_separation_ram_mb(-5.0), 512);
+        assert_eq!(music_separation_ram_mb(f64::NAN), 512);
+    }
+
+    #[test]
+    fn music_preflight_is_more_restrictive_than_clean_for_long_files() {
+        const LONG_SECONDS: f64 = 36_000.0;
+        assert_eq!(separation_workspace_mb(LONG_SECONDS), 69_632);
+        assert_eq!(music_separation_workspace_mb(LONG_SECONDS), 90_512);
+        assert!(
+            music_separation_workspace_mb(LONG_SECONDS) > separation_workspace_mb(LONG_SECONDS)
+        );
+        assert_eq!(music_separation_ram_mb(LONG_SECONDS), 14_912);
+        assert!(music_separation_ram_mb(LONG_SECONDS) > 4_096);
     }
 }
