@@ -5,11 +5,21 @@
 //! artifact and verifies its SHA-256 before installing it.
 
 use std::collections::BTreeMap;
+use std::io::Read;
 use std::path::Path;
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::modelstore::ModelStore;
+
+/// Domain-separation prefix for update artifact signatures.
+pub const UPDATE_SIGNATURE_CONTEXT: &[u8] = b"tafseel-update-v1\n";
+
+/// Maximum size of an update artifact that may be downloaded.
+pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+
+const UPDATE_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
@@ -27,6 +37,12 @@ pub enum UpdateError {
     HashMismatch { expected: String, actual: String },
     #[error("artifact size mismatch: expected {expected} bytes, got {actual}")]
     SizeMismatch { expected: u64, actual: u64 },
+    #[error("artifact signature is invalid: {0}")]
+    InvalidSignature(String),
+    #[error("unsupported update manifest schema version {0}")]
+    UnsupportedSchema(u32),
+    #[error("update artifact exceeds the {limit} byte download limit")]
+    TooLarge { limit: u64 },
     #[error("model store error: {0}")]
     ModelStore(#[from] crate::modelstore::ModelStoreError),
 }
@@ -62,7 +78,7 @@ pub struct UpdateManifest {
 }
 
 fn default_schema_version() -> u32 {
-    1
+    UPDATE_SCHEMA_VERSION
 }
 
 fn default_rollout() -> u8 {
@@ -71,7 +87,11 @@ fn default_rollout() -> u8 {
 
 impl UpdateManifest {
     pub fn parse(json: &str) -> Result<Self, UpdateError> {
-        Ok(serde_json::from_str(json)?)
+        let manifest: Self = serde_json::from_str(json)?;
+        if manifest.schema_version != UPDATE_SCHEMA_VERSION {
+            return Err(UpdateError::UnsupportedSchema(manifest.schema_version));
+        }
+        Ok(manifest)
     }
 
     /// Download and parse `latest.json`.
@@ -98,8 +118,55 @@ impl UpdateManifest {
     }
 }
 
+/// Build the exact byte payload covered by an update artifact signature.
+pub fn update_signing_payload(sha256_hex: &str) -> Vec<u8> {
+    let sha = sha256_hex.to_ascii_lowercase();
+    let mut payload = Vec::with_capacity(UPDATE_SIGNATURE_CONTEXT.len() + sha.len());
+    payload.extend_from_slice(UPDATE_SIGNATURE_CONTEXT);
+    payload.extend_from_slice(sha.as_bytes());
+    payload
+}
+
+/// Verify an artifact's Ed25519 signature over its declared SHA-256.
+pub fn verify_asset_signature(
+    asset: &UpdateAsset,
+    public_key_hex: &str,
+) -> Result<(), UpdateError> {
+    let signature_hex = asset
+        .signature
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| UpdateError::InvalidSignature("missing signature".to_string()))?;
+
+    let public_key_bytes = hex::decode(public_key_hex.trim())
+        .map_err(|error| UpdateError::InvalidSignature(format!("invalid public key: {error}")))?;
+    let public_key: [u8; 32] = public_key_bytes
+        .try_into()
+        .map_err(|_| UpdateError::InvalidSignature("public key must be 32 bytes".to_string()))?;
+    let verifying_key = VerifyingKey::from_bytes(&public_key)
+        .map_err(|error| UpdateError::InvalidSignature(format!("invalid public key: {error}")))?;
+
+    let signature_bytes = hex::decode(signature_hex)
+        .map_err(|error| UpdateError::InvalidSignature(format!("invalid signature: {error}")))?;
+    let signature = Signature::from_slice(&signature_bytes)
+        .map_err(|error| UpdateError::InvalidSignature(format!("invalid signature: {error}")))?;
+
+    let payload = update_signing_payload(&asset.sha256);
+    verifying_key
+        .verify_strict(&payload, &signature)
+        .map_err(|error| UpdateError::InvalidSignature(error.to_string()))
+}
+
 /// Verify a downloaded artifact against its manifest entry.
 pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
+    if let Some(expected) = asset.size_bytes.filter(|size| *size > 0) {
+        let actual = path.metadata()?.len();
+        if actual != expected {
+            return Err(UpdateError::SizeMismatch { expected, actual });
+        }
+    }
+
     let actual = ModelStore::sha256_file(path)?;
     if actual.eq_ignore_ascii_case(&asset.sha256) {
         Ok(())
@@ -111,13 +178,33 @@ pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError>
     }
 }
 
-/// Download an update artifact to `destination` and verify it before exposing
-/// the file at its final path.
+/// Verify both the hash/size and the signature of a downloaded artifact.
+pub fn verify_downloaded_asset(
+    path: &Path,
+    asset: &UpdateAsset,
+    public_key_hex: &str,
+) -> Result<(), UpdateError> {
+    verify_asset(path, asset)?;
+    verify_asset_signature(asset, public_key_hex)
+}
+
+/// Download an update artifact to `destination`, refusing responses larger
+/// than `max_bytes`, and verify it before exposing the file at its final path.
 ///
 /// The response is streamed to a sibling `.part` file so a failed or tampered
 /// download never replaces an existing artifact. A `size_bytes` value of `0`
 /// or `None` means the manifest did not declare a size.
-pub fn download_asset(asset: &UpdateAsset, destination: &Path) -> Result<(), UpdateError> {
+pub fn download_asset_with_limit(
+    asset: &UpdateAsset,
+    destination: &Path,
+    max_bytes: u64,
+) -> Result<(), UpdateError> {
+    if let Some(declared) = asset.size_bytes.filter(|size| *size > 0)
+        && declared > max_bytes
+    {
+        return Err(UpdateError::TooLarge { limit: max_bytes });
+    }
+
     let response = ureq::get(&asset.url)
         .timeout(std::time::Duration::from_secs(300))
         .call()
@@ -137,9 +224,14 @@ pub fn download_asset(asset: &UpdateAsset, destination: &Path) -> Result<(), Upd
 
     let result = (|| -> Result<(), UpdateError> {
         let mut file = std::fs::File::create(&temp)?;
-        let written = std::io::copy(&mut response.into_reader(), &mut file)?;
+        let mut reader = response.into_reader().take(max_bytes.saturating_add(1));
+        let written = std::io::copy(&mut reader, &mut file)?;
         file.sync_all()?;
         drop(file);
+
+        if written > max_bytes {
+            return Err(UpdateError::TooLarge { limit: max_bytes });
+        }
 
         if let Some(expected) = asset.size_bytes.filter(|size| *size > 0)
             && expected != written
@@ -163,6 +255,16 @@ pub fn download_asset(asset: &UpdateAsset, destination: &Path) -> Result<(), Upd
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+/// Download an update artifact to `destination` and verify it before exposing
+/// the file at its final path.
+///
+/// The response is streamed to a sibling `.part` file so a failed or tampered
+/// download never replaces an existing artifact. A `size_bytes` value of `0`
+/// or `None` means the manifest did not declare a size.
+pub fn download_asset(asset: &UpdateAsset, destination: &Path) -> Result<(), UpdateError> {
+    download_asset_with_limit(asset, destination, MAX_UPDATE_DOWNLOAD_BYTES)
 }
 
 fn parse_version(value: &str) -> Result<semver::Version, UpdateError> {
@@ -212,6 +314,67 @@ mod tests {
     }
 
     #[test]
+    fn parse_rejects_unknown_schema_version() {
+        let json = SAMPLE.replace("\"schema_version\": 1", "\"schema_version\": 2");
+        let error = UpdateManifest::parse(&json).unwrap_err();
+        assert!(
+            matches!(error, UpdateError::UnsupportedSchema(2)),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn signature_verification_accepts_signed_payload_and_rejects_tampering() {
+        use ed25519_dalek::{Signer, SigningKey};
+
+        let signing_key = SigningKey::from_bytes(&[7u8; 32]);
+        let public_key_hex = hex::encode(signing_key.verifying_key().to_bytes());
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let signature = signing_key.sign(&update_signing_payload(sha));
+        let asset = UpdateAsset {
+            url: String::new(),
+            sha256: sha.into(),
+            size_bytes: Some(3),
+            signature: Some(hex::encode(signature.to_bytes())),
+        };
+
+        verify_asset_signature(&asset, &public_key_hex).unwrap();
+
+        let mut tampered = asset.clone();
+        tampered.sha256 = tampered.sha256.replacen('b', "c", 1);
+        let error = verify_asset_signature(&tampered, &public_key_hex).unwrap_err();
+        assert!(matches!(error, UpdateError::InvalidSignature(_)), "{error}");
+
+        let mut missing = asset.clone();
+        missing.signature = None;
+        let error = verify_asset_signature(&missing, &public_key_hex).unwrap_err();
+        assert!(matches!(error, UpdateError::InvalidSignature(_)), "{error}");
+    }
+
+    #[test]
+    fn verify_asset_rejects_size_mismatch() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("asset.bin");
+        std::fs::write(&path, b"abc").unwrap();
+        let asset = UpdateAsset {
+            url: String::new(),
+            sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+            size_bytes: Some(100),
+            signature: None,
+        };
+
+        let error = verify_asset(&path, &asset).unwrap_err();
+
+        assert!(matches!(
+            error,
+            UpdateError::SizeMismatch {
+                expected: 100,
+                actual: 3
+            }
+        ));
+    }
+
+    #[test]
     fn verifies_artifact_hash() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("asset.bin");
@@ -255,6 +418,24 @@ mod tests {
             size_bytes: Some(body.len() as u64),
             signature: None,
         }
+    }
+
+    #[test]
+    fn download_limit_rejects_oversized_response_without_leaving_files() {
+        let body = b"data";
+        let asset = asset_for(serve_once("200 OK", body), body);
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("Tafseel.AppImage");
+        let part = destination.with_file_name("Tafseel.AppImage.part");
+
+        let error = download_asset_with_limit(&asset, &destination, 3).unwrap_err();
+
+        assert!(
+            matches!(error, UpdateError::TooLarge { limit: 3 }),
+            "{error}"
+        );
+        assert!(!destination.exists());
+        assert!(!part.exists());
     }
 
     #[test]

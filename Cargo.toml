@@ -14,6 +14,7 @@ repository = "https://github.com/root-1412/Tafseel"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
+ed25519-dalek = "2"
 fs2 = "0.4"
 hex = "0.4"
 semver = "1"

@@ -9,6 +9,7 @@ description = "Tafseel core: hardware probe, model catalog, recommendations, mod
 
 [dependencies]
 dirs.workspace = true
+ed25519-dalek.workspace = true
 fs2.workspace = true
 hex.workspace = true
 semver.workspace = true
