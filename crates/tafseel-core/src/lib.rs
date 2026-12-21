@@ -13,6 +13,7 @@
 //! Nothing in this crate accesses the network unless explicitly asked to fetch
 //! an update manifest or catalog.
 
+pub mod cache;
 pub mod catalog;
 pub mod hardware;
 pub mod modelstore;

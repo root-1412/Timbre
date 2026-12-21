@@ -5,6 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use tafseel_core::cache::{MAX_DECODED_AUDIO_FILES, prune_audio_cache};
 use tafseel_core::catalog::Task;
 use tafseel_core::modelstore::ModelStore;
 use tafseel_core::recommend::{Recommendation, Recommender};
@@ -835,28 +836,33 @@ struct MixStem {
     offset_ms: f64,
 }
 
-fn cache_audio_path() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
+fn cache_audio_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
         .join("Tafseel")
         .join("cache")
         .join("audio")
-        .join(format!("decoded-{nanos}.wav"))
+}
+
+fn cache_audio_path() -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    cache_audio_dir().join(format!("decoded-{nanos}.wav"))
 }
 
 #[tauri::command]
 async fn prepare_audio(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let cache_dir = cache_audio_dir();
         let output = cache_audio_path();
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
+        let temporary = output.with_extension("tmp.wav");
         let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-        let status = std::process::Command::new(&ffmpeg)
+        let status = match std::process::Command::new(&ffmpeg)
             .arg("-y")
             .arg("-hide_banner")
             .arg("-loglevel")
@@ -870,12 +876,24 @@ async fn prepare_audio(path: String) -> Result<String, String> {
             .arg("48000")
             .arg("-c:a")
             .arg("pcm_f32le")
-            .arg(&output)
+            .arg(&temporary)
             .status()
-            .map_err(|error| format!("could not run ffmpeg ({ffmpeg}): {error}"))?;
+        {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = std::fs::remove_file(&temporary);
+                return Err(format!("could not run ffmpeg ({ffmpeg}): {error}"));
+            }
+        };
         if !status.success() {
+            let _ = std::fs::remove_file(&temporary);
             return Err("ffmpeg could not decode the input file".to_string());
         }
+        if let Err(error) = std::fs::rename(&temporary, &output) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(format!("could not finalize decoded audio: {error}"));
+        }
+        let _ = prune_audio_cache(&cache_dir, Some(&output), MAX_DECODED_AUDIO_FILES);
         Ok(output.display().to_string())
     })
     .await
@@ -1091,6 +1109,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(AppState::default()))
         .setup(|app| {
+            let _ = prune_audio_cache(&cache_audio_dir(), None, MAX_DECODED_AUDIO_FILES);
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))?;
             if let Some(window) = app.get_webview_window("main") {
                 window.set_icon(icon)?;
