@@ -247,9 +247,9 @@ where
         let mut weighted: [[Vec<f32>; 2]; STEMS] =
             std::array::from_fn(|_| [Vec::new(), Vec::new()]);
         for stem in 0..STEMS {
-            for channel in 0..2 {
+            for (channel, spec) in specs.iter().enumerate() {
                 let samples = stft.inverse_from_spectrum(
-                    &specs[channel],
+                    spec,
                     &out_real[stem][channel],
                     &out_imag[stem][channel],
                     chunk_samples,
@@ -322,18 +322,17 @@ impl StreamingOverlapAdd {
         }
 
         let retained_len = self.weights.len().max(chunk_len);
-        for stem in 0..STEMS {
-            for channel in 0..2 {
-                let buffer = &mut self.samples[stem][channel];
+        for (stem_buffers, stem_weighted) in self.samples.iter_mut().zip(weighted.iter()) {
+            for (buffer, samples) in stem_buffers.iter_mut().zip(stem_weighted.iter()) {
                 buffer.resize(retained_len, 0.0);
-                for i in 0..chunk_len {
-                    buffer[i] += weighted[stem][channel][i];
+                for (slot, &sample) in buffer.iter_mut().zip(samples.iter()) {
+                    *slot += sample;
                 }
             }
         }
         self.weights.resize(retained_len, 0.0);
-        for i in 0..chunk_len {
-            self.weights[i] += chunk_weights[i];
+        for (weight, &chunk_weight) in self.weights.iter_mut().zip(chunk_weights.iter()) {
+            *weight += chunk_weight;
         }
 
         for i in 0..flush_len {
@@ -574,10 +573,10 @@ mod tests {
                 std::array::from_fn(|_| [Vec::new(), Vec::new()]);
             for stem in 0..STEMS {
                 for channel in 0..2 {
-                    for i in 0..valid {
+                    for (i, &window_sample) in window.iter().enumerate().take(valid) {
                         let raw =
                             ((chunk_index * 100 + stem * 10 + channel) as f32) + i as f32 * 0.25;
-                        let sample = raw * window[i];
+                        let sample = raw * window_sample;
                         reference[stem][channel][start + i] += sample;
                         weighted[stem][channel].push(sample);
                     }
