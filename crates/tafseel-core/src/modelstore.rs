@@ -39,6 +39,8 @@ pub enum ModelStoreError {
     },
     #[error("model `{0}` is not installed")]
     NotInstalled(String),
+    #[error("`{0}` is not a safe model path component")]
+    InvalidPath(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,12 +152,21 @@ impl ModelStore {
     /// Verify a downloaded file or folder against the catalog, without
     /// importing it.
     pub fn verify(path: &Path, entry: &ModelEntry) -> Result<Vec<ModelFile>, ModelStoreError> {
+        if !path.exists() {
+            return Err(ModelStoreError::Io(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("model path `{}` does not exist", path.display()),
+            )));
+        }
+
         if path.is_file() {
             return Ok(vec![Self::identify(path, entry)?]);
         }
 
         let mut matched = Vec::new();
+        let mut missing = Vec::new();
         for file in &entry.files {
+            validate_path_component(&file.name)?;
             let candidate = path.join(&file.name);
             if candidate.is_file() {
                 let actual = Self::sha256_file(&candidate)?;
@@ -168,7 +179,16 @@ impl ModelStore {
                     });
                 }
                 matched.push(file.clone());
+            } else {
+                missing.push(file.name.clone());
             }
+        }
+        if !missing.is_empty() {
+            return Err(ModelStoreError::MissingFiles {
+                model: entry.id.clone(),
+                count: missing.len(),
+                files: missing.join(", "),
+            });
         }
         Ok(matched)
     }
@@ -179,6 +199,11 @@ impl ModelStore {
         path: &Path,
         entry: &ModelEntry,
     ) -> Result<InstalledModel, ModelStoreError> {
+        validate_path_component(&entry.id)?;
+        for file in &entry.files {
+            validate_path_component(&file.name)?;
+        }
+
         let matched = Self::verify(path, entry)?;
         if matched.len() != entry.files.len() {
             let missing: Vec<String> = entry
@@ -194,26 +219,57 @@ impl ModelStore {
             });
         }
 
-        let destination = self.models_dir().join(&entry.id);
-        fs::create_dir_all(&destination)?;
+        let models_dir = self.models_dir();
+        let destination = models_dir.join(&entry.id);
+        let nanos = unix_nanos();
+        let staging = models_dir.join(format!(
+            ".staging-{}-{}-{}",
+            entry.id,
+            nanos,
+            std::process::id()
+        ));
 
-        let mut installed_files = Vec::new();
-        for file in &matched {
-            let source = if path.is_file() {
-                path.to_path_buf()
-            } else {
-                path.join(&file.name)
-            };
-            let target = destination.join(&file.name);
-            let temporary = destination.join(format!(".{}.tmp", file.name));
-            fs::copy(&source, &temporary)?;
-            fs::rename(&temporary, &target)?;
-            installed_files.push(InstalledFile {
-                name: file.name.clone(),
-                path: target,
-                sha256: file.sha256.clone(),
-            });
-        }
+        let staged = (|| -> Result<Vec<InstalledFile>, ModelStoreError> {
+            fs::create_dir_all(&staging)?;
+            let mut installed_files = Vec::new();
+            for file in &matched {
+                let source = if path.is_file() {
+                    path.to_path_buf()
+                } else {
+                    path.join(&file.name)
+                };
+                let temporary = staging.join(&file.name);
+                copy_and_verify(&source, &temporary, &file.sha256).map_err(
+                    |error| match error {
+                        ModelStoreError::HashMismatch {
+                            file,
+                            expected,
+                            actual,
+                            ..
+                        } => ModelStoreError::HashMismatch {
+                            file,
+                            model: entry.id.clone(),
+                            expected,
+                            actual,
+                        },
+                        other => other,
+                    },
+                )?;
+                installed_files.push(InstalledFile {
+                    name: file.name.clone(),
+                    path: destination.join(&file.name),
+                    sha256: file.sha256.clone(),
+                });
+            }
+            Ok(installed_files)
+        })();
+        let installed_files = match staged {
+            Ok(files) => files,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+        };
 
         let installed = InstalledModel {
             id: entry.id.clone(),
@@ -225,11 +281,49 @@ impl ModelStore {
             installed_at_unix: unix_now(),
         };
 
-        let mut index = self.load_index()?;
+        let mut index = match self.load_index() {
+            Ok(index) => index,
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                return Err(error);
+            }
+        };
         index.schema_version = 1;
         index.models.retain(|model| model.id != installed.id);
         index.models.push(installed.clone());
-        self.save_index(&index)?;
+
+        let backup = models_dir.join(format!(".previous-{}-{}", entry.id, nanos));
+        let had_existing = destination.exists();
+        if had_existing {
+            match fs::rename(&destination, &backup) {
+                Ok(()) => {}
+                Err(error) => {
+                    let _ = fs::remove_dir_all(&staging);
+                    return Err(error.into());
+                }
+            }
+        }
+
+        if let Err(error) = fs::rename(&staging, &destination) {
+            let _ = fs::remove_dir_all(&staging);
+            if had_existing {
+                let _ = fs::rename(&backup, &destination);
+            }
+            return Err(error.into());
+        }
+
+        if let Err(error) = self.save_index(&index) {
+            let _ = fs::remove_dir_all(&destination);
+            if had_existing {
+                let _ = fs::rename(&backup, &destination);
+            }
+            let _ = fs::remove_dir_all(&staging);
+            return Err(error);
+        }
+
+        if had_existing {
+            let _ = fs::remove_dir_all(&backup);
+        }
 
         Ok(installed)
     }
@@ -247,6 +341,7 @@ impl ModelStore {
     }
 
     pub fn remove(&self, id: &str) -> Result<(), ModelStoreError> {
+        validate_path_component(id)?;
         let mut index = self.load_index()?;
         if !index.models.iter().any(|model| model.id == id) {
             return Err(ModelStoreError::NotInstalled(id.to_string()));
@@ -280,10 +375,62 @@ impl ModelStore {
     }
 }
 
+fn validate_path_component(value: &str) -> Result<(), ModelStoreError> {
+    let mut components = Path::new(value).components();
+    let single_normal = match components.next() {
+        Some(std::path::Component::Normal(part)) => part == std::ffi::OsStr::new(value),
+        _ => false,
+    };
+    let has_separator = value.contains('/') || value.contains('\\') || value.contains('\0');
+    if !single_normal || components.next().is_some() || has_separator {
+        return Err(ModelStoreError::InvalidPath(value.to_string()));
+    }
+    Ok(())
+}
+
+fn copy_and_verify(
+    source: &Path,
+    destination: &Path,
+    expected_sha256: &str,
+) -> Result<(), ModelStoreError> {
+    if let Err(error) = fs::copy(source, destination) {
+        let _ = fs::remove_file(destination);
+        return Err(error.into());
+    }
+    let actual = match ModelStore::sha256_file(destination) {
+        Ok(actual) => actual,
+        Err(error) => {
+            let _ = fs::remove_file(destination);
+            return Err(error);
+        }
+    };
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        let _ = fs::remove_file(destination);
+        return Err(ModelStoreError::HashMismatch {
+            file: destination
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_string(),
+            model: String::new(),
+            expected: expected_sha256.to_string(),
+            actual,
+        });
+    }
+    Ok(())
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn unix_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
         .unwrap_or(0)
 }
 
@@ -330,6 +477,33 @@ mod tests {
         hex::encode(hasher.finalize())
     }
 
+    fn entry_with_files(id: &str, files: &[(&str, &[u8])]) -> ModelEntry {
+        let mut entry = fake_model(String::new(), &[]);
+        entry.id = id.into();
+        entry.files = files
+            .iter()
+            .map(|(name, bytes)| ModelFile {
+                name: (*name).into(),
+                url: String::new(),
+                sha256: sha256(bytes),
+                size_bytes: bytes.len() as u64,
+            })
+            .collect();
+        entry
+    }
+
+    fn leftover_store_entries(store: &ModelStore) -> Vec<String> {
+        let models_dir = store.models_dir();
+        if !models_dir.exists() {
+            return Vec::new();
+        }
+        fs::read_dir(models_dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".staging-") || name.starts_with(".previous-"))
+            .collect()
+    }
+
     #[test]
     fn sha256_matches_known_vector() {
         assert_eq!(
@@ -369,5 +543,216 @@ mod tests {
 
         let error = store.import(&source, &entry).unwrap_err();
         assert!(matches!(error, ModelStoreError::HashMismatch { .. }));
+    }
+
+    #[test]
+    fn verify_missing_folder_is_an_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let bytes = b"model bytes";
+        let entry = fake_model(sha256(bytes), bytes);
+        let missing = directory.path().join("missing-folder");
+
+        let error = ModelStore::verify(&missing, &entry).unwrap_err();
+        match error {
+            ModelStoreError::Io(error) => assert_eq!(error.kind(), io::ErrorKind::NotFound),
+            other => panic!("expected I/O NotFound error, got {other}"),
+        }
+    }
+
+    #[test]
+    fn verify_folder_requires_all_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = b"first";
+        let second = b"second";
+        let entry = entry_with_files("folder-model", &[("a.bin", first), ("b.bin", second)]);
+
+        let folder = directory.path().join("model-folder");
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("a.bin"), first).unwrap();
+
+        let error = ModelStore::verify(&folder, &entry).unwrap_err();
+        match error {
+            ModelStoreError::MissingFiles {
+                model,
+                count,
+                files,
+            } => {
+                assert_eq!(model, "folder-model");
+                assert_eq!(count, 1);
+                assert_eq!(files, "b.bin");
+            }
+            other => panic!("expected MissingFiles, got {other}"),
+        }
+
+        fs::write(folder.join("b.bin"), second).unwrap();
+        let matched = ModelStore::verify(&folder, &entry).unwrap();
+        assert_eq!(matched.len(), 2);
+    }
+
+    #[test]
+    fn reimport_failure_preserves_old_install() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        let source = directory.path().join("model.bin");
+
+        let v1_bytes = b"version one";
+        let v1 = entry_with_files("test-model", &[("model.bin", v1_bytes)]);
+        fs::write(&source, v1_bytes).unwrap();
+        let installed = store.import(&source, &v1).unwrap();
+
+        let v2 = {
+            let mut entry = entry_with_files("test-model", &[("model.bin", b"version two")]);
+            entry.version = "2.0.0".into();
+            entry
+        };
+        fs::write(&source, b"not version two").unwrap();
+        let error = store.import(&source, &v2).unwrap_err();
+        assert!(matches!(error, ModelStoreError::HashMismatch { .. }));
+
+        let models = store.list().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].version, "1.0.0");
+        assert_eq!(fs::read(&installed.files[0].path).unwrap(), v1_bytes);
+        let leftovers = leftover_store_entries(&store);
+        assert!(leftovers.is_empty(), "leftover entries: {leftovers:?}");
+    }
+
+    #[test]
+    fn reimport_replaces_stale_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        let source = directory.path().join("model.bin");
+
+        let v1 = entry_with_files("swap-model", &[("a.bin", b"old")]);
+        fs::write(&source, b"old").unwrap();
+        store.import(&source, &v1).unwrap();
+
+        let v2 = entry_with_files("swap-model", &[("b.bin", b"new")]);
+        fs::write(&source, b"new").unwrap();
+        let installed = store.import(&source, &v2).unwrap();
+
+        let model_dir = store.models_dir().join("swap-model");
+        assert!(!model_dir.join("a.bin").exists());
+        assert_eq!(fs::read(model_dir.join("b.bin")).unwrap(), b"new");
+        assert_eq!(installed.files.len(), 1);
+        assert_eq!(installed.files[0].name, "b.bin");
+        assert_eq!(installed.files[0].path, model_dir.join("b.bin"));
+
+        let models = store.list().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].files.len(), 1);
+        assert_eq!(models[0].files[0].name, "b.bin");
+        assert_eq!(models[0].files[0].sha256, sha256(b"new"));
+        let leftovers = leftover_store_entries(&store);
+        assert!(leftovers.is_empty(), "leftover entries: {leftovers:?}");
+    }
+
+    #[test]
+    fn reimport_save_failure_restores_old_install() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        let source = directory.path().join("model.bin");
+
+        let v1 = entry_with_files("rollback-model", &[("model.bin", b"version one")]);
+        fs::write(&source, b"version one").unwrap();
+        let installed = store.import(&source, &v1).unwrap();
+
+        let blocker = store.root().join(".installed.json.tmp");
+        fs::create_dir(&blocker).unwrap();
+
+        let v2 = {
+            let mut entry = entry_with_files("rollback-model", &[("model.bin", b"version two")]);
+            entry.version = "2.0.0".into();
+            entry
+        };
+        fs::write(&source, b"version two").unwrap();
+        let error = store.import(&source, &v2).unwrap_err();
+        assert!(matches!(error, ModelStoreError::Io(_)));
+
+        let models = store.list().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].version, "1.0.0");
+        assert_eq!(fs::read(&installed.files[0].path).unwrap(), b"version one");
+        let leftovers = leftover_store_entries(&store);
+        assert!(leftovers.is_empty(), "leftover entries: {leftovers:?}");
+    }
+
+    #[test]
+    fn copy_and_verify_rejects_mismatched_source_and_removes_temp() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.bin");
+        fs::write(&source, b"actual").unwrap();
+        let staging = directory.path().join("staging");
+        fs::create_dir(&staging).unwrap();
+        let destination = staging.join("model.bin.tmp");
+
+        let error = copy_and_verify(&source, &destination, &sha256(b"expected")).unwrap_err();
+        match error {
+            ModelStoreError::HashMismatch {
+                expected, actual, ..
+            } => {
+                assert_eq!(expected, sha256(b"expected"));
+                assert_eq!(actual, sha256(b"actual"));
+            }
+            other => panic!("expected HashMismatch, got {other}"),
+        }
+        assert!(!destination.exists());
+        assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
+
+        copy_and_verify(&source, &destination, &sha256(b"actual")).unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"actual");
+    }
+
+    #[test]
+    fn import_rejects_unsafe_id_and_file_name() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        let source = directory.path().join("model.bin");
+        let bytes = b"model bytes";
+        fs::write(&source, bytes).unwrap();
+        let bad_parts = ["../escape", "a/b", ".", "..", "a\\b"];
+
+        for bad in bad_parts {
+            let entry = entry_with_files(bad, &[("model.bin", bytes.as_slice())]);
+            let error = store.import(&source, &entry).unwrap_err();
+            assert!(
+                matches!(error, ModelStoreError::InvalidPath(ref value) if value == bad),
+                "id {bad:?} got {error}"
+            );
+        }
+        assert!(!store.root().join("escape").exists());
+        assert!(!directory.path().join("escape").exists());
+        assert!(!store.models_dir().join("a").exists());
+        assert!(!store.root().join("model.bin").exists());
+        assert!(!store.models_dir().join("model.bin").exists());
+
+        for bad in bad_parts {
+            let entry = entry_with_files("safe-model", &[(bad, bytes.as_slice())]);
+            let error = store.import(&source, &entry).unwrap_err();
+            assert!(
+                matches!(error, ModelStoreError::InvalidPath(ref value) if value == bad),
+                "file {bad:?} got {error}"
+            );
+            assert!(!store.models_dir().join("safe-model").exists());
+        }
+        assert!(!store.root().join("escape").exists());
+        assert!(!directory.path().join("escape").exists());
+        assert!(!store.models_dir().join("a").exists());
+    }
+
+    #[test]
+    fn remove_rejects_unsafe_id() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        let bad_parts = ["../escape", "a/b", ".", "..", "a\\b"];
+
+        for bad in bad_parts {
+            let error = store.remove(bad).unwrap_err();
+            assert!(
+                matches!(error, ModelStoreError::InvalidPath(ref value) if value == bad),
+                "id {bad:?} got {error}"
+            );
+        }
+        assert!(!directory.path().join("escape").exists());
     }
 }
