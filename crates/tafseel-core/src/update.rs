@@ -199,10 +199,10 @@ pub fn download_asset_with_limit(
     destination: &Path,
     max_bytes: u64,
 ) -> Result<(), UpdateError> {
-    if let Some(declared) = asset.size_bytes.filter(|size| *size > 0)
-        && declared > max_bytes
-    {
-        return Err(UpdateError::TooLarge { limit: max_bytes });
+    if let Some(declared) = asset.size_bytes.filter(|size| *size > 0) {
+        if declared > max_bytes {
+            return Err(UpdateError::TooLarge { limit: max_bytes });
+        }
     }
 
     let response = ureq::get(&asset.url)
@@ -233,13 +233,13 @@ pub fn download_asset_with_limit(
             return Err(UpdateError::TooLarge { limit: max_bytes });
         }
 
-        if let Some(expected) = asset.size_bytes.filter(|size| *size > 0)
-            && expected != written
-        {
-            return Err(UpdateError::SizeMismatch {
-                expected,
-                actual: written,
-            });
+        if let Some(expected) = asset.size_bytes.filter(|size| *size > 0) {
+            if expected != written {
+                return Err(UpdateError::SizeMismatch {
+                    expected,
+                    actual: written,
+                });
+            }
         }
 
         verify_asset(&temp, asset)?;
