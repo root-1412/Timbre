@@ -54,8 +54,10 @@ pub struct UpdateAsset {
     pub sha256: String,
     #[serde(default)]
     pub size_bytes: Option<u64>,
-    /// Ed25519/minisign signature over the artifact or manifest. Optional for
-    /// now; SHA-256 is always required.
+    /// Hex-encoded 64-byte Ed25519 signature over the UTF-8 bytes
+    /// `tafseel-update-v1\n<lowercase sha256 hex>`, where the hash is the
+    /// SHA-256 of the artifact. Absent or invalid signatures are rejected
+    /// during verification.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
 }

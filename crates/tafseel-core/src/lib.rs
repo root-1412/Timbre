@@ -4,10 +4,12 @@
 //! the `tafseel` CLI:
 //!
 //! - [`hardware`] probes the device locally so a fitting model can be suggested.
+//! - [`cache`] prunes decoded audio files from the cache directory.
 //! - [`catalog`] describes the installable models (task, engine, files, license,
 //!   hardware requirements).
 //! - [`recommend`] ranks the catalog for a device and task.
 //! - [`modelstore`] verifies and stores user-installed model files.
+//! - [`preflight`] runs cheap checks before a long job to fail fast.
 //! - [`update`] reads signed update manifests and verifies artifacts.
 //!
 //! Nothing in this crate accesses the network unless explicitly asked to fetch
