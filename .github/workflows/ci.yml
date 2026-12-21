@@ -15,7 +15,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -34,7 +34,7 @@ jobs:
         working-directory: crates/tafseel-asr
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.85.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -99,6 +99,9 @@ jobs:
       - name: Clippy
         working-directory: apps/desktop/src-tauri
         run: cargo clippy -- -D warnings
+      - name: Test
+        working-directory: apps/desktop/src-tauri
+        run: cargo test
       - name: Check
         working-directory: apps/desktop/src-tauri
         run: cargo check
@@ -107,6 +110,15 @@ jobs:
         run: |
           rustc -D warnings scripts/verify-linux-bundle.rs -o /tmp/verify-linux-bundle
           rustc -D warnings scripts/stage-linux-runtime.rs -o /tmp/stage-linux-runtime
+      - name: Verify Linux bundles when present
+        working-directory: apps/desktop
+        run: |
+          if find src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.AppImage' \) -print -quit 2>/dev/null | grep -q .; then
+            /tmp/verify-linux-bundle
+          else
+            echo "No Linux bundles built; skipping bundle verification."
+          fi
 
   desktop-windows:
     name: Desktop shell (Windows)
@@ -152,3 +164,23 @@ jobs:
           rustc -D warnings --edition 2021 scripts/stage-windows-runtime.rs -o "$env:RUNNER_TEMP\stage-windows-runtime.exe"
           rustc -D warnings --edition 2021 --test scripts/stage-windows-runtime.rs -o "$env:RUNNER_TEMP\stage-windows-runtime-tests.exe"
           & "$env:RUNNER_TEMP\stage-windows-runtime-tests.exe"
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Unit tests and debug build
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon

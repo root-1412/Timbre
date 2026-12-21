@@ -11,7 +11,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.tag || github.ref_name }}
@@ -154,6 +154,8 @@ jobs:
     name: Publish GitHub Release
     needs: [validate, linux, windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -206,6 +208,10 @@ jobs:
             "release-assets/linux/Tafseel_${VERSION}_amd64.AppImage" \
             "release-assets/linux/Tafseel_${VERSION}_amd64.deb" \
             "release-assets/windows/Tafseel_${VERSION}_x64-setup.exe" \
+            --repo "$REPOSITORY" \
+            --clobber
+          # Upload the signed manifest only after every installer is in place.
+          gh release upload "$TAG" \
             "release-assets/latest.json" \
             --repo "$REPOSITORY" \
             --clobber
