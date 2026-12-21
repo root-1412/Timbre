@@ -4,6 +4,8 @@
 //! 16/24/32-bit PCM or float; exports are 16-bit PCM with the same headroom
 //! convention as the old app.
 
+use std::fs::File;
+use std::io::BufWriter;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -117,23 +119,60 @@ pub fn read_wav(path: &Path) -> Result<Audio> {
         .with_context(|| format!("invalid audio in {}", path.display()))
 }
 
+fn pcm16_sample(sample: f32, gain: f32) -> i16 {
+    let value = (sample * gain).clamp(-1.0, 1.0);
+    (value * i16::MAX as f32).round() as i16
+}
+
+/// Incremental PCM16 WAV writer with the same clamp and rounding rules as
+/// [`write_pcm16`].
+pub struct Pcm16Writer {
+    writer: WavWriter<BufWriter<File>>,
+}
+
+impl Pcm16Writer {
+    pub fn create(path: &Path, channels: u16, sample_rate: u32) -> Result<Self> {
+        if channels == 0 {
+            bail!("WAV needs at least one channel");
+        }
+        let spec = WavSpec {
+            channels,
+            sample_rate,
+            bits_per_sample: 16,
+            sample_format: SampleFormat::Int,
+        };
+        let writer = WavWriter::create(path, spec)
+            .with_context(|| format!("could not write {}", path.display()))?;
+        Ok(Self { writer })
+    }
+
+    fn write_sample(&mut self, sample: f32, gain: f32) -> Result<()> {
+        self.writer.write_sample(pcm16_sample(sample, gain))?;
+        Ok(())
+    }
+
+    /// Write interleaved samples for whole frames.
+    pub fn write_interleaved(&mut self, samples: &[f32], gain: f32) -> Result<()> {
+        for &sample in samples {
+            self.write_sample(sample, gain)?;
+        }
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<()> {
+        self.writer.finalize()?;
+        Ok(())
+    }
+}
+
 pub fn write_pcm16(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
-    let spec = WavSpec {
-        channels: audio.channel_count() as u16,
-        sample_rate: audio.sample_rate,
-        bits_per_sample: 16,
-        sample_format: SampleFormat::Int,
-    };
-    let mut writer = WavWriter::create(path, spec)
-        .with_context(|| format!("could not write {}", path.display()))?;
+    let mut writer = Pcm16Writer::create(path, audio.channel_count() as u16, audio.sample_rate)?;
     for frame in 0..audio.frames() {
         for channel in &audio.channels {
-            let value = (channel[frame] * gain).clamp(-1.0, 1.0);
-            writer.write_sample((value * i16::MAX as f32).round() as i16)?;
+            writer.write_sample(channel[frame], gain)?;
         }
     }
-    writer.finalize()?;
-    Ok(())
+    writer.finish()
 }
 
 pub fn write_f32(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
@@ -204,6 +243,30 @@ mod tests {
         assert_eq!(read.frames(), 5);
         assert!((read.channels[0][1] - 0.5).abs() < 0.001);
         assert!((read.channels[1][3] + 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn pcm16_streaming_writer_round_trip() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("streamed.wav");
+        let mut writer = Pcm16Writer::create(&path, 2, 48_000).unwrap();
+        writer
+            .write_interleaved(&[0.0, 0.0, 0.5, -0.5, 1.5, -1.5], 1.0)
+            .unwrap();
+        writer.write_interleaved(&[0.25, -0.25], 2.0).unwrap();
+        writer.finish().unwrap();
+
+        let read = read_wav(&path).unwrap();
+        assert_eq!(read.sample_rate, 48_000);
+        assert_eq!(read.channel_count(), 2);
+        assert_eq!(read.frames(), 4);
+        assert!(read.channels[0][0].abs() < 1e-4);
+        assert!((read.channels[0][1] - 0.5).abs() < 1e-3);
+        assert!((read.channels[1][1] + 0.5).abs() < 1e-3);
+        assert!((read.channels[0][2] - 1.0).abs() < 1e-3);
+        assert!((read.channels[1][2] + 1.0).abs() < 1e-3);
+        assert!((read.channels[0][3] - 0.5).abs() < 1e-3);
+        assert!((read.channels[1][3] + 0.5).abs() < 1e-3);
     }
 
     #[test]

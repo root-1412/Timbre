@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tafseel_core::cache::{MAX_DECODED_AUDIO_FILES, prune_audio_cache};
+use tafseel_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
 use tafseel_core::catalog::Task;
 use tafseel_core::modelstore::ModelStore;
 use tafseel_core::recommend::{Recommendation, Recommender};
@@ -785,33 +785,43 @@ async fn run_music_separation(
             threads,
             ..MusicSeparationOptions::default()
         };
+        let output_paths = [
+            output_dir.join("drums.wav"),
+            output_dir.join("bass.wav"),
+            output_dir.join("other.wav"),
+            output_dir.join("vocals.wav"),
+        ];
         let mut last_percent = -1i32;
-        let stems = model
-            .separate(&input, &options, &mut |fraction, stage| {
-                let percent = (fraction * 100.0).round() as i32;
-                if percent != last_percent {
-                    last_percent = percent;
-                    let _ = app.emit(
-                        "music-separation-progress",
-                        serde_json::json!({ "fraction": fraction, "stage": stage }),
-                    );
-                }
-            })
+        let peaks = model
+            .separate_to_files(
+                &input,
+                &options,
+                [
+                    output_paths[0].as_path(),
+                    output_paths[1].as_path(),
+                    output_paths[2].as_path(),
+                    output_paths[3].as_path(),
+                ],
+                &mut |fraction, stage| {
+                    let percent = (fraction * 100.0).round() as i32;
+                    if percent != last_percent {
+                        last_percent = percent;
+                        let _ = app.emit(
+                            "music-separation-progress",
+                            serde_json::json!({ "fraction": fraction, "stage": stage }),
+                        );
+                    }
+                },
+            )
             .map_err(|error| error.to_string())?;
 
+        let labels = ["Drums", "Bass", "Other", "Vocals"];
         let mut files = Vec::with_capacity(4);
-        for (label, file_name, audio) in [
-            ("Drums", "drums.wav", &stems.drums),
-            ("Bass", "bass.wav", &stems.bass),
-            ("Other", "other.wav", &stems.other),
-            ("Vocals", "vocals.wav", &stems.vocals),
-        ] {
-            let path = output_dir.join(file_name);
-            tafseel_engine::write_pcm16(&path, audio, 1.0).map_err(|error| error.to_string())?;
+        for (index, (label, path)) in labels.into_iter().zip(output_paths.iter()).enumerate() {
             files.push(MusicStemFile {
                 label: label.to_string(),
                 path: path.display().to_string(),
-                peak: tafseel_engine::wav::peak(audio),
+                peak: peaks[index],
             });
         }
 

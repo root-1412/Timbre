@@ -9,14 +9,16 @@
 //! seconds, reconstruct each stem with the matching host iSTFT, and
 //! window-normalize the overlap-add.
 
-use std::path::Path;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use ort::session::Session;
 use ort::value::Tensor;
 
 use crate::stft::{Stft, fade_window};
-use crate::wav::Audio;
+use crate::wav::{Audio, Pcm16Writer};
 
 pub const MUSIC_SAMPLE_RATE: u32 = 44_100;
 const N_FFT: usize = 2048;
@@ -45,14 +47,6 @@ impl Default for MusicSeparationOptions {
     }
 }
 
-#[derive(Debug)]
-pub struct MusicStems {
-    pub drums: Audio,
-    pub bass: Audio,
-    pub other: Audio,
-    pub vocals: Audio,
-}
-
 pub struct BsRoformerModel {
     session: Session,
     threads: usize,
@@ -74,12 +68,17 @@ impl BsRoformerModel {
         self.threads
     }
 
-    pub fn separate<F>(
+    /// Separate `input` into four stem WAV files at `outputs`
+    /// (drums, bass, other, vocals). Intermediate audio is streamed through
+    /// temporary float files so memory stays bounded by the chunk window
+    /// instead of the full track length.
+    pub fn separate_to_files<F>(
         &mut self,
         input: &Audio,
         options: &MusicSeparationOptions,
+        outputs: [&Path; 4],
         progress: &mut F,
-    ) -> Result<MusicStems>
+    ) -> Result<[f32; 4]>
     where
         F: FnMut(f32, &str),
     {
@@ -107,11 +106,13 @@ impl BsRoformerModel {
         let length = stereo.channels[0].len();
         let stft = Stft::new_unnormalized(N_FFT, HOP);
         let starts = chunk_starts(length, hop_samples);
-        let mut drums = vec![vec![0f32; length]; 2];
-        let mut bass = vec![vec![0f32; length]; 2];
-        let mut other = vec![vec![0f32; length]; 2];
-        let mut vocals = vec![vec![0f32; length]; 2];
-        let mut weights = vec![0f32; length];
+
+        let temp_directory = outputs[0]
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let temp_files = TempStemFiles::new(temp_directory);
+        let mut writer = TempStemWriter::create(temp_files.paths())?;
 
         for (chunk_index, start) in starts.iter().copied().enumerate() {
             let end = (start + chunk_samples).min(length);
@@ -132,67 +133,41 @@ impl BsRoformerModel {
                 .collect();
             let (out_real, out_imag) = self.run_chunk(&specs)?;
 
+            let mut weighted: [[Vec<f32>; 2]; STEMS] =
+                std::array::from_fn(|_| [Vec::new(), Vec::new()]);
             for stem in 0..STEMS {
                 for channel in 0..2 {
-                    let target = match stem {
-                        0 => &mut drums[channel],
-                        1 => &mut bass[channel],
-                        2 => &mut other[channel],
-                        _ => &mut vocals[channel],
-                    };
                     let samples = stft.inverse_from_spectrum(
                         &specs[channel],
                         &out_real[stem][channel],
                         &out_imag[stem][channel],
                         chunk_samples,
                     );
-                    for i in 0..valid {
-                        target[start + i] += samples[i] * fade[i];
-                    }
+                    weighted[stem][channel] = (0..valid).map(|i| samples[i] * fade[i]).collect();
                 }
             }
+            let weighted_refs: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+                std::array::from_fn(|channel| weighted[stem][channel].as_slice())
+            });
 
-            for i in 0..valid {
-                weights[start + i] += fade[i];
-            }
+            let flush_end = (start + hop_samples).min(length);
+            let flush_len = flush_end - start;
+            writer.push_chunk(&weighted_refs, &fade[..valid], flush_len)?;
 
             // The model is offline; report progress after every window.
             let fraction = (chunk_index + 1) as f32 / starts.len() as f32;
             progress(fraction, "Separating music");
         }
 
-        for i in 0..length {
-            let weight = weights[i];
-            if weight > 1e-8 {
-                for stem in [&mut drums, &mut bass, &mut other, &mut vocals] {
-                    stem[0][i] /= weight;
-                    stem[1][i] /= weight;
-                }
-            }
-        }
-
-        let mut stems = [
-            Audio::from_channels(MUSIC_SAMPLE_RATE, drums)?,
-            Audio::from_channels(MUSIC_SAMPLE_RATE, bass)?,
-            Audio::from_channels(MUSIC_SAMPLE_RATE, other)?,
-            Audio::from_channels(MUSIC_SAMPLE_RATE, vocals)?,
-        ];
-        limit_common_peak(&mut stems);
-        for stem in &stems {
-            for channel in &stem.channels {
-                if channel.iter().any(|sample| !sample.is_finite()) {
-                    bail!("BS-RoFormer produced a non-finite sample");
-                }
-            }
-        }
-
-        let [drums, bass, other, vocals] = stems;
-        Ok(MusicStems {
-            drums,
-            bass,
-            other,
-            vocals,
-        })
+        let raw_peaks = writer.finish()?;
+        let peaks = write_final_outputs(
+            temp_files.paths(),
+            raw_peaks,
+            length,
+            outputs,
+            MUSIC_SAMPLE_RATE,
+        )?;
+        Ok(peaks)
     }
 
     fn run_chunk(&mut self, specs: &[crate::stft::Spectrum]) -> Result<(StemSpectra, StemSpectra)> {
@@ -252,6 +227,247 @@ impl BsRoformerModel {
     }
 }
 
+const TEMP_STEM_NAMES: [&str; STEMS] = [".drums.f32", ".bass.f32", ".other.f32", ".vocals.f32"];
+const FINAL_BLOCK_FRAMES: usize = 4096;
+
+/// Overlap-adds fade-weighted chunk windows while only retaining the
+/// unfinalized tail (at most one chunk window per stem/channel).
+struct StreamingOverlapAdd {
+    samples: [[Vec<f32>; 2]; STEMS],
+    weights: Vec<f32>,
+}
+
+impl StreamingOverlapAdd {
+    fn new() -> Self {
+        Self {
+            samples: std::array::from_fn(|_| [Vec::new(), Vec::new()]),
+            weights: Vec::new(),
+        }
+    }
+
+    fn push_chunk<F>(
+        &mut self,
+        weighted: &[[&[f32]; 2]; STEMS],
+        chunk_weights: &[f32],
+        flush_len: usize,
+        mut flush: F,
+    ) -> Result<()>
+    where
+        F: FnMut(&[[&[f32]; 2]; STEMS]) -> Result<()>,
+    {
+        let chunk_len = chunk_weights.len();
+        if chunk_len == 0 {
+            bail!("cannot overlap-add an empty chunk");
+        }
+        if flush_len > chunk_len {
+            bail!("cannot finalize more samples than the chunk contains");
+        }
+        for (stem, channels) in weighted.iter().enumerate() {
+            for (channel, samples) in channels.iter().enumerate() {
+                if samples.len() != chunk_len {
+                    bail!(
+                        "stem {} channel {} chunk has {} samples, expected {}",
+                        stem,
+                        channel,
+                        samples.len(),
+                        chunk_len
+                    );
+                }
+            }
+        }
+
+        let retained_len = self.weights.len().max(chunk_len);
+        for stem in 0..STEMS {
+            for channel in 0..2 {
+                let buffer = &mut self.samples[stem][channel];
+                buffer.resize(retained_len, 0.0);
+                for i in 0..chunk_len {
+                    buffer[i] += weighted[stem][channel][i];
+                }
+            }
+        }
+        self.weights.resize(retained_len, 0.0);
+        for i in 0..chunk_len {
+            self.weights[i] += chunk_weights[i];
+        }
+
+        for i in 0..flush_len {
+            let weight = self.weights[i];
+            if weight > 1e-8 {
+                for channels in &mut self.samples {
+                    for buffer in channels {
+                        buffer[i] /= weight;
+                    }
+                }
+            }
+            if self
+                .samples
+                .iter()
+                .flat_map(|channels| channels.iter())
+                .any(|buffer| !buffer[i].is_finite())
+            {
+                bail!("BS-RoFormer produced a non-finite sample");
+            }
+        }
+
+        let block: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+            std::array::from_fn(|channel| &self.samples[stem][channel][..flush_len])
+        });
+        flush(&block)?;
+
+        for channels in &mut self.samples {
+            for buffer in channels {
+                buffer.drain(..flush_len);
+            }
+        }
+        self.weights.drain(..flush_len);
+        Ok(())
+    }
+}
+
+struct TempStemFiles {
+    paths: [PathBuf; STEMS],
+}
+
+impl TempStemFiles {
+    fn new(directory: &Path) -> Self {
+        Self {
+            paths: TEMP_STEM_NAMES.map(|name| directory.join(name)),
+        }
+    }
+
+    fn paths(&self) -> &[PathBuf; STEMS] {
+        &self.paths
+    }
+}
+
+impl Drop for TempStemFiles {
+    fn drop(&mut self) {
+        for path in &self.paths {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+struct TempStemWriter {
+    files: [BufWriter<File>; STEMS],
+    overlap: StreamingOverlapAdd,
+    peaks: [f32; STEMS],
+}
+
+impl TempStemWriter {
+    fn create(paths: &[PathBuf; STEMS]) -> Result<Self> {
+        let mut files = Vec::with_capacity(STEMS);
+        for path in paths {
+            let file = File::create(path)
+                .with_context(|| format!("could not create temporary stem {}", path.display()))?;
+            files.push(BufWriter::new(file));
+        }
+        let files: [BufWriter<File>; STEMS] = files
+            .try_into()
+            .map_err(|_| anyhow!("expected {STEMS} temporary stem files"))?;
+        Ok(Self {
+            files,
+            overlap: StreamingOverlapAdd::new(),
+            peaks: [0.0; STEMS],
+        })
+    }
+
+    fn push_chunk(
+        &mut self,
+        weighted: &[[&[f32]; 2]; STEMS],
+        chunk_weights: &[f32],
+        flush_len: usize,
+    ) -> Result<()> {
+        let files = &mut self.files;
+        let peaks = &mut self.peaks;
+        let mut bytes = Vec::with_capacity(flush_len * 2 * std::mem::size_of::<f32>());
+        self.overlap
+            .push_chunk(weighted, chunk_weights, flush_len, |block| {
+                let frames = block[0][0].len();
+                for (stem, file) in files.iter_mut().enumerate() {
+                    bytes.clear();
+                    for frame in 0..frames {
+                        let left = block[stem][0][frame];
+                        let right = block[stem][1][frame];
+                        peaks[stem] = peaks[stem].max(left.abs().max(right.abs()));
+                        bytes.extend_from_slice(&left.to_le_bytes());
+                        bytes.extend_from_slice(&right.to_le_bytes());
+                    }
+                    file.write_all(&bytes)
+                        .with_context(|| format!("could not write temporary stem {stem}"))?;
+                }
+                Ok(())
+            })
+    }
+
+    fn finish(mut self) -> Result<[f32; STEMS]> {
+        for (stem, file) in self.files.iter_mut().enumerate() {
+            file.flush()
+                .with_context(|| format!("could not flush temporary stem {stem}"))?;
+        }
+        Ok(self.peaks)
+    }
+}
+
+fn common_peak_gain(peaks: &[f32; STEMS]) -> f32 {
+    let peak = peaks.iter().copied().fold(0f32, f32::max);
+    if peak > 0.99 { 0.99 / peak } else { 1.0 }
+}
+
+fn write_final_outputs(
+    temp_paths: &[PathBuf; STEMS],
+    raw_peaks: [f32; STEMS],
+    frames: usize,
+    outputs: [&Path; 4],
+    sample_rate: u32,
+) -> Result<[f32; STEMS]> {
+    let gain = common_peak_gain(&raw_peaks);
+    let mut bytes = vec![0u8; FINAL_BLOCK_FRAMES * 2 * std::mem::size_of::<f32>()];
+    let mut samples = Vec::with_capacity(FINAL_BLOCK_FRAMES * 2);
+    for stem in 0..STEMS {
+        let source = File::open(&temp_paths[stem]).with_context(|| {
+            format!(
+                "could not open temporary stem {}",
+                temp_paths[stem].display()
+            )
+        })?;
+        let mut reader = BufReader::new(source);
+        let mut writer = Pcm16Writer::create(outputs[stem], 2, sample_rate)?;
+        let mut remaining = frames;
+        while remaining > 0 {
+            let block_frames = remaining.min(FINAL_BLOCK_FRAMES);
+            let byte_count = block_frames * 2 * std::mem::size_of::<f32>();
+            reader
+                .read_exact(&mut bytes[..byte_count])
+                .with_context(|| {
+                    format!("temporary stem {} ended early", temp_paths[stem].display())
+                })?;
+            samples.clear();
+            for sample_bytes in bytes[..byte_count].chunks_exact(4) {
+                let sample = f32::from_le_bytes([
+                    sample_bytes[0],
+                    sample_bytes[1],
+                    sample_bytes[2],
+                    sample_bytes[3],
+                ]);
+                if !sample.is_finite() {
+                    bail!("BS-RoFormer produced a non-finite sample");
+                }
+                samples.push(sample);
+            }
+            writer
+                .write_interleaved(&samples, gain)
+                .with_context(|| format!("could not write {}", outputs[stem].display()))?;
+            remaining -= block_frames;
+        }
+        writer
+            .finish()
+            .with_context(|| format!("could not finish {}", outputs[stem].display()))?;
+    }
+    Ok(raw_peaks.map(|peak| peak * gain))
+}
+
 fn chunk_starts(length: usize, hop: usize) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut start = 0;
@@ -263,24 +479,6 @@ fn chunk_starts(length: usize, hop: usize) -> Vec<usize> {
         starts.push(0);
     }
     starts
-}
-
-fn limit_common_peak(stems: &mut [Audio]) {
-    let peak = stems
-        .iter()
-        .flat_map(|stem| stem.channels.iter())
-        .flat_map(|channel| channel.iter())
-        .fold(0f32, |peak, sample| peak.max(sample.abs()));
-    if peak > 0.99 {
-        let gain = 0.99 / peak;
-        for stem in stems {
-            for channel in &mut stem.channels {
-                for sample in channel {
-                    *sample *= gain;
-                }
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -297,12 +495,214 @@ mod tests {
     }
 
     #[test]
-    fn common_peak_preserves_relative_levels() {
-        let drums = Audio::from_channels(44_100, vec![vec![2.0, -1.0]]).unwrap();
-        let vocals = Audio::from_channels(44_100, vec![vec![0.5, -0.25]]).unwrap();
-        let mut stems = [drums, vocals];
-        limit_common_peak(&mut stems);
-        assert!((stems[0].channels[0][0] - 0.99).abs() < 1e-6);
-        assert!((stems[1].channels[0][0] - 0.2475).abs() < 1e-6);
+    fn streaming_overlap_add_matches_in_memory_reference() {
+        const CHUNK: usize = 8;
+        const HOP: usize = 4;
+        const LENGTH: usize = 12;
+
+        let starts = chunk_starts(LENGTH, HOP);
+        assert_eq!(starts, vec![0, 4, 8]);
+
+        let mut reference: [[Vec<f32>; 2]; STEMS] =
+            std::array::from_fn(|_| [vec![0.0; LENGTH], vec![0.0; LENGTH]]);
+        let mut reference_weights = [0.0f32; LENGTH];
+
+        struct Chunk {
+            start: usize,
+            fade: Vec<f32>,
+            weighted: [[Vec<f32>; 2]; STEMS],
+        }
+
+        let mut chunks = Vec::new();
+        for (chunk_index, start) in starts.iter().copied().enumerate() {
+            let end = (start + CHUNK).min(LENGTH);
+            let valid = end - start;
+            let fade_in = if start > 0 { HOP } else { 0 };
+            let fade_out = if end < LENGTH { HOP } else { 0 };
+            let window = fade_window(CHUNK, fade_in, fade_out);
+
+            let mut weighted: [[Vec<f32>; 2]; STEMS] =
+                std::array::from_fn(|_| [Vec::new(), Vec::new()]);
+            for stem in 0..STEMS {
+                for channel in 0..2 {
+                    for i in 0..valid {
+                        let raw =
+                            ((chunk_index * 100 + stem * 10 + channel) as f32) + i as f32 * 0.25;
+                        let sample = raw * window[i];
+                        reference[stem][channel][start + i] += sample;
+                        weighted[stem][channel].push(sample);
+                    }
+                }
+            }
+            for i in 0..valid {
+                reference_weights[start + i] += window[i];
+            }
+            chunks.push(Chunk {
+                start,
+                fade: window[..valid].to_vec(),
+                weighted,
+            });
+        }
+
+        for (i, weight) in reference_weights.iter().copied().enumerate() {
+            if weight > 1e-8 {
+                for channels in &mut reference {
+                    for channel in channels {
+                        channel[i] /= weight;
+                    }
+                }
+            }
+        }
+
+        let mut streamed: [[Vec<f32>; 2]; STEMS] =
+            std::array::from_fn(|_| [vec![0.0; LENGTH], vec![0.0; LENGTH]]);
+        let mut overlap = StreamingOverlapAdd::new();
+
+        for chunk in &chunks {
+            let weighted: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+                std::array::from_fn(|channel| chunk.weighted[stem][channel].as_slice())
+            });
+            let flush_len = (chunk.start + HOP).min(LENGTH) - chunk.start;
+            let mut offset = chunk.start;
+            overlap
+                .push_chunk(&weighted, &chunk.fade, flush_len, |block| {
+                    for stem in 0..STEMS {
+                        for channel in 0..2 {
+                            assert_eq!(block[stem][channel].len(), flush_len);
+                            for (i, sample) in block[stem][channel].iter().enumerate() {
+                                streamed[stem][channel][offset + i] = *sample;
+                            }
+                        }
+                    }
+                    offset += flush_len;
+                    Ok(())
+                })
+                .unwrap();
+        }
+
+        assert_eq!(chunks.len(), 3);
+        assert!(overlap.weights.is_empty());
+        for stem in 0..STEMS {
+            for channel in 0..2 {
+                for i in 0..LENGTH {
+                    assert!(
+                        (streamed[stem][channel][i] - reference[stem][channel][i]).abs() < 1e-5,
+                        "mismatch stem {stem} channel {channel} frame {i}: {} vs {}",
+                        streamed[stem][channel][i],
+                        reference[stem][channel][i]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_output_rejects_non_finite_and_cleans_temp() {
+        let directory = tempfile::tempdir().unwrap();
+        let outputs = [
+            directory.path().join("drums.wav"),
+            directory.path().join("bass.wav"),
+            directory.path().join("other.wav"),
+            directory.path().join("vocals.wav"),
+        ];
+        let output_refs = [
+            outputs[0].as_path(),
+            outputs[1].as_path(),
+            outputs[2].as_path(),
+            outputs[3].as_path(),
+        ];
+
+        let temp_paths = {
+            let temp_files = TempStemFiles::new(directory.path());
+            let paths = temp_files.paths().clone();
+            let result = (|| -> Result<[f32; 4]> {
+                let mut writer = TempStemWriter::create(temp_files.paths())?;
+                for path in temp_files.paths() {
+                    assert!(path.exists());
+                }
+                let mut weighted_data: [[Vec<f32>; 2]; STEMS] =
+                    std::array::from_fn(|_| [vec![0.25; 4], vec![0.25; 4]]);
+                weighted_data[2][1][2] = f32::NAN;
+                let weighted: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+                    std::array::from_fn(|channel| weighted_data[stem][channel].as_slice())
+                });
+                writer.push_chunk(&weighted, &[1.0; 4], 4)?;
+                let peaks = writer.finish()?;
+                write_final_outputs(temp_files.paths(), peaks, 4, output_refs, MUSIC_SAMPLE_RATE)
+            })();
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("non-finite"), "{error}");
+            paths
+        };
+
+        for path in &temp_paths {
+            assert!(!path.exists(), "temp file remained: {}", path.display());
+        }
+        for output in &outputs {
+            assert!(!output.exists(), "output was created: {}", output.display());
+        }
+    }
+
+    #[test]
+    fn common_peak_scaling_preserves_relative_levels() {
+        let directory = tempfile::tempdir().unwrap();
+        let outputs = [
+            directory.path().join("drums.wav"),
+            directory.path().join("bass.wav"),
+            directory.path().join("other.wav"),
+            directory.path().join("vocals.wav"),
+        ];
+        let output_refs = [
+            outputs[0].as_path(),
+            outputs[1].as_path(),
+            outputs[2].as_path(),
+            outputs[3].as_path(),
+        ];
+
+        let (peaks, temp_paths) = {
+            let temp_files = TempStemFiles::new(directory.path());
+            let temp_paths = temp_files.paths().clone();
+            let mut writer = TempStemWriter::create(temp_files.paths()).unwrap();
+            let weighted_data: [[Vec<f32>; 2]; STEMS] = [
+                [vec![2.0, -1.0], vec![-2.0, 1.0]],
+                [vec![0.5, -0.25], vec![0.5, -0.25]],
+                [vec![0.0, 0.0], vec![0.0, 0.0]],
+                [vec![1.0, -0.5], vec![1.0, -0.5]],
+            ];
+            let weighted: [[&[f32]; 2]; STEMS] = std::array::from_fn(|stem| {
+                std::array::from_fn(|channel| weighted_data[stem][channel].as_slice())
+            });
+            writer.push_chunk(&weighted, &[1.0, 1.0], 2).unwrap();
+            let raw_peaks = writer.finish().unwrap();
+            let peaks = write_final_outputs(
+                temp_files.paths(),
+                raw_peaks,
+                2,
+                output_refs,
+                MUSIC_SAMPLE_RATE,
+            )
+            .unwrap();
+            (peaks, temp_paths)
+        };
+
+        for path in &temp_paths {
+            assert!(!path.exists(), "temp file remained: {}", path.display());
+        }
+
+        let gain = 0.99 / 2.0;
+        assert!((peaks[0] - 0.99).abs() < 1e-6);
+        assert!((peaks[1] - 0.5 * gain).abs() < 1e-6);
+        assert!((peaks[2]).abs() < 1e-6);
+        assert!((peaks[3] - gain).abs() < 1e-6);
+
+        let drums = crate::wav::read_wav(&outputs[0]).unwrap();
+        let bass = crate::wav::read_wav(&outputs[1]).unwrap();
+        let other = crate::wav::read_wav(&outputs[2]).unwrap();
+        let vocals = crate::wav::read_wav(&outputs[3]).unwrap();
+        assert!((drums.channels[0][0] - 2.0 * gain).abs() < 1e-3);
+        assert!((bass.channels[0][0] - 0.5 * gain).abs() < 1e-3);
+        assert!(other.channels[0][0].abs() < 1e-4);
+        assert!((vocals.channels[0][0] - gain).abs() < 1e-3);
+        assert!((drums.channels[0][0] / bass.channels[0][0] - 4.0).abs() < 1e-2);
     }
 }
