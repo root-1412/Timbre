@@ -144,6 +144,47 @@ test("updater can retry a failed download", async () => {
   assert.equal(attempts, 2);
 });
 
+test("updater reports unavailable platform when update exists without asset", async () => {
+  const { createUpdater } = await import("../src/app/updater.js");
+  const calls = [];
+  const toasts = [];
+  const updater = createUpdater({
+    invoke: async (command, args) => {
+      calls.push([command, args]);
+      if (command === "check_update") {
+        return {
+          current: "0.1.0",
+          latest: "0.2.0",
+          update_available: true,
+          notes: "",
+          asset: null,
+        };
+      }
+      throw new Error(`unexpected command ${command}`);
+    },
+    toast: (message, tone) => toasts.push([message, tone]),
+    getState: () => ({}),
+  });
+
+  await updater.check({ manual: true });
+
+  assert.equal(updater.snapshot().phase, "unavailable");
+  assert.equal(updater.snapshot().disabled, true);
+  assert.equal(updater.snapshot().label, "Update 0.2.0 unavailable for this platform");
+  assert.match(updater.snapshot().label, /unavailable/i);
+  assert.match(toasts.at(-1)[0], /no build/i);
+  assert.equal(toasts.at(-1)[1], "info");
+  assert.equal(toasts.length, 1);
+
+  await updater.activate();
+
+  assert.deepEqual(
+    calls.map(([command]) => command),
+    ["check_update"],
+  );
+  assert.equal(updater.snapshot().phase, "unavailable");
+});
+
 test("updater reports when the app is up to date on a manual check", async () => {
   const { createUpdater } = await import("../src/app/updater.js");
   const toasts = [];

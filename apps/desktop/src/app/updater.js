@@ -24,6 +24,9 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
     else if (phase === "installing") label = "Installing update…";
     else if (phase === "ready") label = "Restart to update";
     else if (phase === "available" && pending) label = `Update ${pending.latest}`;
+    else if (phase === "unavailable" && pending) {
+      label = `Update ${pending.latest} unavailable for this platform`;
+    }
     return {
       phase,
       current: pending?.current ?? null,
@@ -32,7 +35,8 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
       asset: pending?.asset ?? null,
       downloaded: downloadedPath,
       label,
-      disabled: phase === "downloading" || phase === "installing",
+      disabled:
+        phase === "downloading" || phase === "installing" || phase === "unavailable",
     };
   }
 
@@ -50,6 +54,17 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         phase = "available";
         update();
         if (manual) toast(`Tafseel ${result.latest} is available.`, "info");
+      } else if (result.update_available) {
+        pending = result;
+        downloadedPath = null;
+        phase = "unavailable";
+        update();
+        if (manual) {
+          toast(
+            `Tafseel ${result.latest} is available, but there is no build for this platform.`,
+            "info",
+          );
+        }
       } else {
         pending = null;
         downloadedPath = null;
@@ -63,7 +78,13 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
   }
 
   async function activate() {
-    if (!pending || phase === "downloading" || phase === "installing" || phase === "idle") {
+    if (
+      !pending ||
+      phase === "downloading" ||
+      phase === "installing" ||
+      phase === "idle" ||
+      phase === "unavailable"
+    ) {
       return;
     }
 
