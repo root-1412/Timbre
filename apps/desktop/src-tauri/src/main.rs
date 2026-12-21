@@ -5,15 +5,15 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use soundify_core::catalog::Task;
-use soundify_core::modelstore::ModelStore;
-use soundify_core::recommend::{Recommendation, Recommender};
-use soundify_core::update::{download_asset, verify_asset};
-use soundify_core::{
-    current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, SoundifySettings,
+use tafseel_core::catalog::Task;
+use tafseel_core::modelstore::ModelStore;
+use tafseel_core::recommend::{Recommendation, Recommender};
+use tafseel_core::update::{download_asset, verify_asset};
+use tafseel_core::{
+    current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TafseelSettings,
     UpdateAsset, UpdateManifest,
 };
-use soundify_engine::{separate_file, BsRoformerModel, MusicSeparationOptions, SeparationOptions};
+use tafseel_engine::{separate_file, BsRoformerModel, MusicSeparationOptions, SeparationOptions};
 use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
@@ -78,7 +78,7 @@ struct UpdateCheck {
     latest: String,
     update_available: bool,
     notes: String,
-    asset: Option<soundify_core::UpdateAsset>,
+    asset: Option<tafseel_core::UpdateAsset>,
 }
 
 #[derive(Serialize)]
@@ -96,7 +96,7 @@ struct UpdateInstall {
 #[derive(Serialize)]
 struct PreflightReport {
     ok: bool,
-    issues: Vec<soundify_core::preflight::PreflightIssue>,
+    issues: Vec<tafseel_core::preflight::PreflightIssue>,
 }
 
 #[derive(Serialize)]
@@ -131,7 +131,7 @@ const DEFAULT_UPDATE_URL: &str = concat!(
 /// binary is not marked as packaged, so Tauri never adds the plugin directory
 /// to `GST_PLUGIN_PATH`; WebKit then shows every stem as "Error". Bundled
 /// deb builds ship the plugin in the Tauri resource directory
-/// (`/usr/lib/Soundify/gstreamer-1.0`); AppImage builds with
+/// (`/usr/lib/Tafseel/gstreamer-1.0`); AppImage builds with
 /// `bundleMediaFramework` place it in `/usr/lib/gstreamer-1.0`.
 fn setup_asset_media_plugin() {
     let mut candidates = Vec::new();
@@ -140,7 +140,7 @@ fn setup_asset_media_plugin() {
             PathBuf::from(home)
                 .join(".local")
                 .join("lib")
-                .join("Soundify")
+                .join("Tafseel")
                 .join("gstreamer-1.0"),
         );
     }
@@ -150,7 +150,7 @@ fn setup_asset_media_plugin() {
             appdir
                 .join("usr")
                 .join("lib")
-                .join("Soundify")
+                .join("Tafseel")
                 .join("gstreamer-1.0"),
         );
         candidates.push(appdir.join("usr").join("lib").join("gstreamer-1.0"));
@@ -161,13 +161,13 @@ fn setup_asset_media_plugin() {
             candidates.push(
                 dir.join("..")
                     .join("lib")
-                    .join("Soundify")
+                    .join("Tafseel")
                     .join("gstreamer-1.0"),
             );
             candidates.push(dir.join("..").join("lib").join("gstreamer-1.0"));
         }
     }
-    candidates.push(PathBuf::from("/usr/lib/Soundify").join("gstreamer-1.0"));
+    candidates.push(PathBuf::from("/usr/lib/Tafseel").join("gstreamer-1.0"));
 
     let Some(plugin_dir) = candidates.into_iter().find(|path| path.is_dir()) else {
         return;
@@ -209,7 +209,7 @@ fn command_available(name: &str) -> bool {
 }
 
 fn probe_duration(input: &str) -> Option<f64> {
-    let ffprobe = std::env::var("SOUNDIFY_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
+    let ffprobe = std::env::var("TAFSEEL_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
     let output = std::process::Command::new(ffprobe)
         .args([
             "-v",
@@ -240,7 +240,7 @@ async fn preflight_separation(
     model_path: String,
     input_path: String,
 ) -> Result<PreflightReport, String> {
-    use soundify_core::preflight::{self, PreflightInput, PreflightIssue, Severity};
+    use tafseel_core::preflight::{self, PreflightInput, PreflightIssue, Severity};
 
     let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
@@ -266,11 +266,11 @@ async fn preflight_separation(
             });
         }
 
-        let ffmpeg = std::env::var("SOUNDIFY_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
         if !command_available(&ffmpeg) {
             issues.push(PreflightIssue {
                 severity: Severity::Error,
-                message: "FFmpeg was not found. Install it or set SOUNDIFY_FFMPEG.".to_string(),
+                message: "FFmpeg was not found. Install it or set TAFSEEL_FFMPEG.".to_string(),
             });
         }
 
@@ -331,12 +331,12 @@ fn list_installed_models() -> Result<Vec<InstalledModel>, String> {
 }
 
 #[tauri::command]
-fn get_settings() -> SoundifySettings {
-    SoundifySettings::load()
+fn get_settings() -> TafseelSettings {
+    TafseelSettings::load()
 }
 
 #[tauri::command]
-fn save_settings(settings: SoundifySettings) -> Result<(), String> {
+fn save_settings(settings: TafseelSettings) -> Result<(), String> {
     settings.save().map_err(|error| error.to_string())
 }
 
@@ -344,7 +344,7 @@ fn save_settings(settings: SoundifySettings) -> Result<(), String> {
 async fn verify_model(
     path: String,
     model_id: String,
-) -> Result<Vec<soundify_core::ModelFile>, String> {
+) -> Result<Vec<tafseel_core::ModelFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = ModelCatalog::builtin().map_err(|error| error.to_string())?;
         let entry = catalog
@@ -360,7 +360,7 @@ async fn verify_model(
 async fn import_model(
     path: String,
     model_id: String,
-) -> Result<soundify_core::InstalledModel, String> {
+) -> Result<tafseel_core::InstalledModel, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = ModelCatalog::builtin().map_err(|error| error.to_string())?;
         let entry = catalog
@@ -379,7 +379,7 @@ async fn import_model(
 async fn check_update(manifest_url: Option<String>) -> Result<UpdateCheck, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let url = manifest_url
-            .or_else(|| std::env::var("SOUNDIFY_UPDATE_URL").ok())
+            .or_else(|| std::env::var("TAFSEEL_UPDATE_URL").ok())
             .unwrap_or_else(|| DEFAULT_UPDATE_URL.to_string());
         let manifest = UpdateManifest::fetch(&url).map_err(|error| error.to_string())?;
         let current = env!("CARGO_PKG_VERSION").to_string();
@@ -409,7 +409,7 @@ fn update_file_name(url: &str) -> String {
         })
         .collect();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        "Soundify-update".to_string()
+        "Tafseel-update".to_string()
     } else {
         cleaned
     }
@@ -435,7 +435,7 @@ fn update_download_path(
     let base = root.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Soundify")
+            .join("Tafseel")
     });
     Ok(base
         .join("updates")
@@ -479,7 +479,7 @@ fn install_linux_appimage(downloaded: &Path, destination: &Path) -> Result<(), S
     std::fs::copy(destination, &backup)
         .map_err(|error| format!("could not back up the current AppImage: {error}"))?;
 
-    let temp = parent.join(format!(".Soundify-update-{}.AppImage", std::process::id()));
+    let temp = parent.join(format!(".Tafseel-update-{}.AppImage", std::process::id()));
     let result = (|| -> Result<(), String> {
         std::fs::copy(downloaded, &temp)
             .map_err(|error| format!("could not stage the new AppImage: {error}"))?;
@@ -502,7 +502,7 @@ fn windows_update_installer_args() -> [&'static str; 3] {
 
 #[cfg(any(target_os = "windows", test))]
 fn windows_update_install_message(version: &str) -> String {
-    format!("Soundify {version} installer started; the app will relaunch when it finishes.")
+    format!("Tafseel {version} installer started; the app will relaunch when it finishes.")
 }
 
 fn install_update_sync(version: &str, path: &Path) -> Result<UpdateInstall, String> {
@@ -524,7 +524,7 @@ fn install_update_sync(version: &str, path: &Path) -> Result<UpdateInstall, Stri
         install_linux_appimage(path, &current)?;
         Ok(UpdateInstall {
             restart_required: true,
-            message: format!("Soundify {version} is installed. Restart to use it."),
+            message: format!("Tafseel {version} is installed. Restart to use it."),
         })
     }
 
@@ -566,7 +566,7 @@ fn separation_dir(root: Option<PathBuf>) -> PathBuf {
     let base = root.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Soundify")
+            .join("Tafseel")
             .join("separations")
     });
     let stamp = SystemTime::now()
@@ -580,7 +580,7 @@ fn music_separation_dir(root: Option<PathBuf>) -> PathBuf {
     let base = root.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Soundify")
+            .join("Tafseel")
             .join("music-separations")
     });
     let stamp = SystemTime::now()
@@ -603,7 +603,7 @@ fn decode_to_wav(
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let ffmpeg = std::env::var("SOUNDIFY_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
     let result = std::process::Command::new(&ffmpeg)
         .arg("-y")
         .arg("-hide_banner")
@@ -642,7 +642,7 @@ async fn run_separation(
     output_dir: Option<String>,
 ) -> Result<SeparationOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = SoundifySettings::load();
+        let settings = TafseelSettings::load();
         let output_dir = output_dir
             .map(PathBuf::from)
             .unwrap_or_else(|| separation_dir(settings.output_dir.clone().map(PathBuf::from)));
@@ -654,7 +654,7 @@ async fn run_separation(
             .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
 
         let temporary = output_dir.join("input-48k.wav");
-        let ffmpeg = std::env::var("SOUNDIFY_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
         let status = std::process::Command::new(&ffmpeg)
             .arg("-y")
             .arg("-hide_banner")
@@ -709,7 +709,7 @@ async fn run_separation(
         Ok(SeparationOutcome {
             output_dir: result.output_dir.display().to_string(),
             files,
-            peak_clean: soundify_engine::wav::peak(&result.clean),
+            peak_clean: tafseel_engine::wav::peak(&result.clean),
         })
     })
     .await
@@ -723,7 +723,7 @@ async fn run_music_separation(
     input_path: String,
 ) -> Result<MusicSeparationOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = SoundifySettings::load();
+        let settings = TafseelSettings::load();
         let threads = settings.effective_threads();
         let output_dir = music_separation_dir(settings.output_dir.clone().map(PathBuf::from));
         std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
@@ -735,7 +735,7 @@ async fn run_music_separation(
 
         let temporary = cache_audio_path();
         decode_to_wav(&input_path, &temporary, 44_100, 2)?;
-        let input = match soundify_engine::read_wav(&temporary) {
+        let input = match tafseel_engine::read_wav(&temporary) {
             Ok(input) => input,
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
@@ -772,11 +772,11 @@ async fn run_music_separation(
             ("Vocals", "vocals.wav", &stems.vocals),
         ] {
             let path = output_dir.join(file_name);
-            soundify_engine::write_pcm16(&path, audio, 1.0).map_err(|error| error.to_string())?;
+            tafseel_engine::write_pcm16(&path, audio, 1.0).map_err(|error| error.to_string())?;
             files.push(MusicStemFile {
                 label: label.to_string(),
                 path: path.display().to_string(),
-                peak: soundify_engine::wav::peak(audio),
+                peak: tafseel_engine::wav::peak(audio),
             });
         }
 
@@ -808,7 +808,7 @@ fn cache_audio_path() -> PathBuf {
         .unwrap_or(0);
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("Soundify")
+        .join("Tafseel")
         .join("cache")
         .join("audio")
         .join(format!("decoded-{nanos}.wav"))
@@ -821,7 +821,7 @@ async fn prepare_audio(path: String) -> Result<String, String> {
         if let Some(parent) = output.parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        let ffmpeg = std::env::var("SOUNDIFY_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
         let status = std::process::Command::new(&ffmpeg)
             .arg("-y")
             .arg("-hide_banner")
@@ -862,7 +862,7 @@ async fn render_mix(
             if stem.mute {
                 continue;
             }
-            let audio = soundify_engine::wav::read_wav(Path::new(&stem.path))
+            let audio = tafseel_engine::wav::read_wav(Path::new(&stem.path))
                 .map_err(|error| error.to_string())?;
             sample_rate = audio.sample_rate;
             let stereo = audio.stereo().map_err(|error| error.to_string())?;
@@ -911,12 +911,12 @@ async fn render_mix(
             }
         }
 
-        let mixed = soundify_engine::wav::Audio::from_channels(sample_rate, vec![left, right])
+        let mixed = tafseel_engine::wav::Audio::from_channels(sample_rate, vec![left, right])
             .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        soundify_engine::wav::write_pcm16(
+        tafseel_engine::wav::write_pcm16(
             Path::new(&output_path),
             &mixed,
             10f32.powf(master_gain_db / 20.0),
@@ -939,7 +939,7 @@ async fn render_editor(
     gain_db: f32,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let audio = soundify_engine::wav::read_wav(Path::new(&source_path))
+        let audio = tafseel_engine::wav::read_wav(Path::new(&source_path))
             .map_err(|error| error.to_string())?;
         let stereo = audio.stereo().map_err(|error| error.to_string())?;
         let rate = audio.sample_rate as f64;
@@ -969,12 +969,12 @@ async fn render_editor(
             right.push(stereo.channels[1][start + index] * envelope);
         }
         let edited =
-            soundify_engine::wav::Audio::from_channels(audio.sample_rate, vec![left, right])
+            tafseel_engine::wav::Audio::from_channels(audio.sample_rate, vec![left, right])
                 .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        soundify_engine::wav::write_pcm16(Path::new(&output_path), &edited, 1.0)
+        tafseel_engine::wav::write_pcm16(Path::new(&output_path), &edited, 1.0)
             .map_err(|error| error.to_string())?;
         Ok(output_path)
     })
@@ -1013,9 +1013,9 @@ async fn transcribe_audio(
     model_path: String,
     input_path: String,
     language: Option<String>,
-) -> Result<soundify_asr::Transcript, String> {
+) -> Result<tafseel_asr::Transcript, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = SoundifySettings::load();
+        let settings = TafseelSettings::load();
         let threads = settings.effective_threads();
 
         // The backend wants 16 kHz mono PCM, so decode the source once into
@@ -1032,7 +1032,7 @@ async fn transcribe_audio(
             emit_transcription_progress(&app, 0.0, STAGE_FAILED);
             return Err(error);
         }
-        let decoded = match soundify_engine::wav::read_wav(&temporary) {
+        let decoded = match tafseel_engine::wav::read_wav(&temporary) {
             Ok(audio) => audio,
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
@@ -1053,7 +1053,7 @@ async fn transcribe_audio(
         drop(decoded);
 
         emit_transcription_progress(&app, 0.05, STAGE_LOADING_MODEL);
-        let model = match soundify_asr::TranscribeModel::load(Path::new(&model_path), threads) {
+        let model = match tafseel_asr::TranscribeModel::load(Path::new(&model_path), threads) {
             Ok(model) => model,
             Err(error) => {
                 emit_transcription_progress(&app, 0.05, STAGE_FAILED);
@@ -1062,7 +1062,7 @@ async fn transcribe_audio(
         };
 
         emit_transcription_progress(&app, 0.15, STAGE_TRANSCRIBING);
-        let options = soundify_asr::TranscribeOptions {
+        let options = tafseel_asr::TranscribeOptions {
             threads,
             // A blank language means "let the model decide", like `None`.
             language: language
@@ -1158,7 +1158,7 @@ fn main() {
             open_path,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Soundify");
+        .expect("error while running Tafseel");
 }
 
 #[cfg(test)]
@@ -1172,7 +1172,7 @@ mod tests {
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
         let dir =
-            std::env::temp_dir().join(format!("soundify-{name}-{}-{nanos}", std::process::id()));
+            std::env::temp_dir().join(format!("tafseel-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("could not create the scratch directory");
         dir
     }
@@ -1211,7 +1211,7 @@ mod tests {
     fn update_url_points_at_this_repository() {
         assert_eq!(
             DEFAULT_UPDATE_URL,
-            "https://github.com/root-1412/Soundify/releases/latest/download/latest.json"
+            "https://github.com/root-1412/Tafseel/releases/latest/download/latest.json"
         );
         assert_eq!(
             DEFAULT_UPDATE_URL,
@@ -1227,7 +1227,7 @@ mod tests {
         let root = scratch_dir("update-path");
         let path = update_download_path(
             "0.2.0",
-            "https://example.test/releases/download/v0.2.0/Soundify-0.2.0.AppImage?token=abc",
+            "https://example.test/releases/download/v0.2.0/Tafseel-0.2.0.AppImage?token=abc",
             Some(root.clone()),
         )
         .expect("the path should be accepted");
@@ -1236,7 +1236,7 @@ mod tests {
             path,
             root.join("updates")
                 .join("0.2.0")
-                .join("Soundify-0.2.0.AppImage")
+                .join("Tafseel-0.2.0.AppImage")
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1260,10 +1260,10 @@ mod tests {
 
     #[test]
     fn update_file_name_falls_back_when_the_url_has_no_usable_name() {
-        assert_eq!(update_file_name("https://example.test/"), "Soundify-update");
+        assert_eq!(update_file_name("https://example.test/"), "Tafseel-update");
         assert_eq!(
-            update_file_name("https://example.test/assets/Soundify.deb"),
-            "Soundify.deb"
+            update_file_name("https://example.test/assets/Tafseel.deb"),
+            "Tafseel.deb"
         );
     }
 
@@ -1273,7 +1273,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = scratch_dir("update-appimage");
-        let current = dir.join("Soundify.AppImage");
+        let current = dir.join("Tafseel.AppImage");
         let downloaded = dir.join("downloaded.AppImage");
         std::fs::write(&current, b"old version").unwrap();
         std::fs::write(&downloaded, b"new version").unwrap();
@@ -1282,7 +1282,7 @@ mod tests {
 
         assert_eq!(std::fs::read(&current).unwrap(), b"new version");
         assert_eq!(
-            std::fs::read(dir.join("Soundify.AppImage.previous")).unwrap(),
+            std::fs::read(dir.join("Tafseel.AppImage.previous")).unwrap(),
             b"old version"
         );
         assert_ne!(

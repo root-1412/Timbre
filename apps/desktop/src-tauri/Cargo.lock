@@ -3377,17 +3377,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "soundify-asr"
+name = "tafseel-asr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "crispasr",
  "serde",
- "soundify-engine",
+ "tafseel-engine",
 ]
 
 [[package]]
-name = "soundify-core"
+name = "tafseel-core"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
@@ -3403,23 +3403,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "soundify-desktop"
+name = "tafseel-desktop"
 version = "0.1.0"
 dependencies = [
  "dirs 6.0.0",
  "open",
  "serde",
  "serde_json",
- "soundify-asr",
- "soundify-core",
- "soundify-engine",
+ "tafseel-asr",
+ "tafseel-core",
+ "tafseel-engine",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
 ]
 
 [[package]]
-name = "soundify-engine"
+name = "tafseel-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",

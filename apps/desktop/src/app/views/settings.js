@@ -151,7 +151,7 @@ function build() {
       h(
         "p",
         { class: "about-note muted tiny" },
-        "Soundify does not send usage data. The network is used only to check for app updates.",
+        "Tafseel does not send usage data. The network is used only to check for app updates.",
       ),
       h(
         "details",

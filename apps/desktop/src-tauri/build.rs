@@ -10,9 +10,9 @@ fn main() {
     {
         // The dev binary finds the CrispASR runtime next to itself; bundled
         // Linux packages place the runtime libraries in the Tauri resource
-        // directory (`/usr/lib/Soundify` for deb/AppImage).
+        // directory (`/usr/lib/Tafseel` for deb/AppImage).
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN");
-        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/Soundify");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../lib/Tafseel");
     }
 
     tauri_build::build();

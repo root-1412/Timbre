@@ -1,11 +1,11 @@
 [package]
-name = "soundify-desktop"
+name = "tafseel-desktop"
 version = "0.1.0"
-description = "Soundify desktop shell"
+description = "Tafseel desktop shell"
 edition = "2021"
 rust-version = "1.77.2"
 license = "MIT"
-repository = "https://github.com/root-1412/Soundify"
+repository = "https://github.com/root-1412/Tafseel"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -15,9 +15,9 @@ dirs = "6"
 open = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-soundify-asr = { path = "../../../crates/soundify-asr" }
-soundify-core = { path = "../../../crates/soundify-core" }
-soundify-engine = { path = "../../../crates/soundify-engine" }
+tafseel-asr = { path = "../../../crates/tafseel-asr" }
+tafseel-core = { path = "../../../crates/tafseel-core" }
+tafseel-engine = { path = "../../../crates/tafseel-engine" }
 tauri = { version = "2", features = ["protocol-asset", "image-png"] }
 tauri-plugin-dialog = "2"
 

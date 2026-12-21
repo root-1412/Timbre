@@ -49,13 +49,13 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         downloadedPath = null;
         phase = "available";
         update();
-        if (manual) toast(`Soundify ${result.latest} is available.`, "info");
+        if (manual) toast(`Tafseel ${result.latest} is available.`, "info");
       } else {
         pending = null;
         downloadedPath = null;
         phase = "idle";
         update();
-        if (manual) toast(`Soundify ${result.current} is up to date.`, "success");
+        if (manual) toast(`Tafseel ${result.current} is up to date.`, "success");
       }
     } catch (error) {
       if (manual) toast(String(error), "error");

@@ -1044,57 +1044,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51d44cfb396c3caf6fbfd0ab422af02631b69ddd96d2eff0b0f0724f9024051b"
 
 [[package]]
-name = "soundify-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "serde_json",
- "soundify-core",
- "soundify-engine",
-]
-
-[[package]]
-name = "soundify-core"
-version = "0.1.0"
-dependencies = [
- "dirs",
- "fs2",
- "hex",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "tempfile",
- "thiserror",
- "ureq 2.12.1",
-]
-
-[[package]]
-name = "soundify-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "hound",
- "ort",
- "rustfft",
- "tempfile",
-]
-
-[[package]]
-name = "soundify-release"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "semver",
- "serde_json",
- "soundify-core",
- "tempfile",
-]
-
-[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1163,6 +1112,57 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-io-kit",
  "windows",
+]
+
+[[package]]
+name = "tafseel-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "tafseel-core",
+ "tafseel-engine",
+]
+
+[[package]]
+name = "tafseel-core"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "fs2",
+ "hex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tempfile",
+ "thiserror",
+ "ureq 2.12.1",
+]
+
+[[package]]
+name = "tafseel-engine"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hound",
+ "ort",
+ "rustfft",
+ "tempfile",
+]
+
+[[package]]
+name = "tafseel-release"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "semver",
+ "serde_json",
+ "tafseel-core",
+ "tempfile",
 ]
 
 [[package]]

@@ -43,7 +43,7 @@ The user chose **order A**: fix music stems first with BS-RoFormer, then add Coh
 
 ## Constraints
 
-- Rust/Tauri desktop app at `/run/media/moaaz/Data/Projects/Soundify`.
+- Rust/Tauri desktop app at `/run/media/moaaz/Data/Projects/Tafseel`.
 - ONNX inference through the existing `ort` crate; no Python.
 - Catalog at `assets/catalog/models.json`, with the Android copy at `apps/android/app/src/main/assets/catalog/models.json`.
 - No git push, no remote, no release uploads. Everything stays local.
@@ -152,7 +152,7 @@ Catalog behavior:
 
 ### Engine: BS-RoFormer
 
-New module `crates/soundify-engine/src/bs_roformer.rs`:
+New module `crates/tafseel-engine/src/bs_roformer.rs`:
 
 ```rust
 pub struct BsRoformerModel { session: ort::session::Session }
@@ -212,7 +212,7 @@ async fn run_music_separation(
 ```
 
 Behavior:
-- Load `SoundifySettings`; use `settings.output_dir` as the root if set, else `data_dir/Soundify/separations`.
+- Load `TafseelSettings`; use `settings.output_dir` as the root if set, else `data_dir/Tafseel/separations`.
 - Create `music-run-<epoch>` under the root.
 - Decode input with FFmpeg to 44.1 kHz stereo float WAV in the cache.
 - Call `BsRoformerModel::separate` with `settings.effective_threads()`.

@@ -15,7 +15,7 @@ test("opening Models requests the dashboard where the app listens for it", async
 
   const { setTab } = await import(`../src/app/router.js?dashboard-event-test=${Date.now()}`);
   let requests = 0;
-  windowTarget.addEventListener("soundify:dashboard-needed", () => {
+  windowTarget.addEventListener("tafseel:dashboard-needed", () => {
     requests += 1;
   });
 

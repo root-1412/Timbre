@@ -1,6 +1,6 @@
-# Building Soundify for Windows
+# Building Tafseel for Windows
 
-Soundify's desktop app is Rust + Tauri v2 with a system WebView2 runtime.
+Tafseel's desktop app is Rust + Tauri v2 with a system WebView2 runtime.
 FFmpeg/FFprobe remain separate system tools (not bundled), keeping the
 installer small.
 
@@ -12,8 +12,8 @@ installer small.
 - **Microsoft C++ Build Tools** (Desktop development with C++) and CMake
 - **WebView2 runtime** (preinstalled on Windows 11; install the Evergreen
   runtime on Windows 10)
-- **FFmpeg and FFprobe** on `PATH`, or set `SOUNDIFY_FFMPEG` and
-  `SOUNDIFY_FFPROBE` to their executable paths. The app's preflight check
+- **FFmpeg and FFprobe** on `PATH`, or set `TAFSEEL_FFMPEG` and
+  `TAFSEEL_FFPROBE` to their executable paths. The app's preflight check
   reports a missing FFmpeg/FFprobe and blocks decode/export until it is
   available.
 
@@ -42,12 +42,12 @@ microphone exports and fails at link time.
 Outputs:
 
 ```
-apps\desktop\src-tauri\target\release\soundify-desktop.exe
-apps\desktop\src-tauri\target\release\bundle\nsis\Soundify_<version>_x64-setup.exe
+apps\desktop\src-tauri\target\release\tafseel-desktop.exe
+apps\desktop\src-tauri\target\release\bundle\nsis\Tafseel_<version>_x64-setup.exe
 ```
 
 The NSIS installer installs per-user (`currentUser`) and bundles the CrispASR
-and ONNX Runtime runtime DLLs next to `soundify-desktop.exe`:
+and ONNX Runtime runtime DLLs next to `tafseel-desktop.exe`:
 
 - `crispasr.dll`
 - `ggml.dll`
@@ -73,12 +73,12 @@ is not part of this desktop build.
 ## Updates
 
 The app checks:
-`https://github.com/root-1412/Soundify/releases/latest/download/latest.json`
+`https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`
 
 When a new version is published, the header offers an update button. Download
 and install are separate clicks; on Windows the updater launches the NSIS
 installer detached with `/S /UPDATE /R`, so NSIS closes the running app,
-replaces it, and relaunches Soundify. The updater refuses to restart while a
+replaces it, and relaunches Tafseel. The updater refuses to restart while a
 mix, separation, transcription, or export job is active.
 
 ## Manual VM checklist
@@ -86,7 +86,7 @@ mix, separation, transcription, or export job is active.
 1. Launch the installed app from the Start menu; the device panel should show
    the VM's CPU/RAM.
 2. Confirm `ffmpeg -version` and `ffprobe -version` work, or set
-   `SOUNDIFY_FFMPEG`/`SOUNDIFY_FFPROBE`; verify preflight reports a missing
+   `TAFSEEL_FFMPEG`/`TAFSEEL_FFPROBE`; verify preflight reports a missing
    tool when it is absent.
 3. Run Studio/Mixer or Transcribe on a small file and confirm the result and
    export work.

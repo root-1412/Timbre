@@ -91,14 +91,14 @@ export const ACCENTS = [
 ];
 
 export const STORAGE = {
-  theme: "soundify.theme",
-  accent: "soundify.accent",
-  density: "soundify.density",
-  radius: "soundify.radius",
-  motion: "soundify.motion",
-  fontScale: "soundify.fontScale",
-  tab: "soundify.tab",
-  accentCustom: "soundify.accentCustom",
+  theme: "tafseel.theme",
+  accent: "tafseel.accent",
+  density: "tafseel.density",
+  radius: "tafseel.radius",
+  motion: "tafseel.motion",
+  fontScale: "tafseel.fontScale",
+  tab: "tafseel.tab",
+  accentCustom: "tafseel.accentCustom",
 };
 
 export function readSetting(key, fallback) {

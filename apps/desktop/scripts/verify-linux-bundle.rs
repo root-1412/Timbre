@@ -120,8 +120,8 @@ fn verify_deb(deb: &Path, temp: &mut TempDir) -> Result<(), String> {
     fs::create_dir_all(&root).map_err(|error| error.to_string())?;
     run_command(Command::new("tar").arg("-xf").arg(&data).arg("-C").arg(&root))?;
 
-    let binary = root.join("usr/bin/soundify-desktop");
-    let resource_dir = root.join("usr/lib/Soundify");
+    let binary = root.join("usr/bin/tafseel-desktop");
+    let resource_dir = root.join("usr/lib/Tafseel");
     verify_binary(
         &binary,
         &resource_dir,
@@ -135,9 +135,9 @@ fn verify_deb(deb: &Path, temp: &mut TempDir) -> Result<(), String> {
 fn verify_deb_runpath(binary: &Path) -> Result<(), String> {
     let info = elf_dynamic(binary)?;
     let runpath = info.runpath.unwrap_or_default();
-    if !runpath.split(':').any(|entry| entry == "$ORIGIN/../lib/Soundify") {
+    if !runpath.split(':').any(|entry| entry == "$ORIGIN/../lib/Tafseel") {
         return Err(format!(
-            "{} is missing the packaged resource RUNPATH ($ORIGIN/../lib/Soundify), found {:?}",
+            "{} is missing the packaged resource RUNPATH ($ORIGIN/../lib/Tafseel), found {:?}",
             binary.display(),
             runpath
         ));
@@ -162,8 +162,8 @@ fn verify_appimage(appimage: &Path, temp: &mut TempDir) -> Result<(), String> {
         ));
     }
     let root = work.join("squashfs-root");
-    let binary = root.join("usr/bin/soundify-desktop");
-    let resource_dir = root.join("usr/lib/Soundify");
+    let binary = root.join("usr/bin/tafseel-desktop");
+    let resource_dir = root.join("usr/lib/Tafseel");
     verify_binary(
         &binary,
         &resource_dir,
@@ -400,7 +400,7 @@ struct TempDir {
 impl TempDir {
     fn new() -> Result<Self, String> {
         let path = std::env::temp_dir().join(format!(
-            "soundify-verify-linux-bundle-{}",
+            "tafseel-verify-linux-bundle-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);

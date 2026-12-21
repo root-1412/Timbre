@@ -31,7 +31,7 @@ export function chip(text, tone = "neutral") {
 let toastTimer = null;
 
 export function retryDashboard() {
-  window.dispatchEvent(new Event("soundify:retry-dashboard"));
+  window.dispatchEvent(new Event("tafseel:retry-dashboard"));
 }
 
 export function toast(message, tone = "info") {

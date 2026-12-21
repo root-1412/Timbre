@@ -68,7 +68,7 @@ test("the document contains no inline scripts", () => {
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
   assert.match(html, /<script src="\/theme-init\.js"><\/script>/);
   assert.ok(existsSync(new URL("public/theme-init.js", root)));
-  assert.ok(read("public/theme-init.js").includes("soundify.theme"));
+  assert.ok(read("public/theme-init.js").includes("tafseel.theme"));
 });
 
 test("the asset protocol is limited to app storage", () => {
@@ -76,11 +76,11 @@ test("the asset protocol is limited to app storage", () => {
   assert.ok(!scope.includes("**"), "the asset protocol must not allow every file");
   for (const pattern of scope) {
     assert.ok(
-      pattern.startsWith("$DATA/Soundify/") || pattern.startsWith("$TEMP/Soundify/"),
+      pattern.startsWith("$DATA/Tafseel/") || pattern.startsWith("$TEMP/Tafseel/"),
       `unexpected asset scope pattern: ${pattern}`,
     );
   }
-  assert.ok(scope.includes("$DATA/Soundify/**"));
+  assert.ok(scope.includes("$DATA/Tafseel/**"));
 });
 
 test("the tagline in the page is still present", () => {
@@ -101,6 +101,6 @@ test("the Windows installer hook resolves runtime DLLs from the Tauri directory"
     assert.ok(hook.includes(`File /oname=${dll} "${source}"`), `missing bundled ${dll}`);
     assert.ok(hook.includes(`Delete "$INSTDIR\\${dll}"`), `missing uninstall cleanup for ${dll}`);
   }
-  assert.match(hook, /!macro NSIS_HOOK_POSTINSTALL[\s\S]*!insertmacro SoundifyRuntimeDlls/);
+  assert.match(hook, /!macro NSIS_HOOK_POSTINSTALL[\s\S]*!insertmacro TafseelRuntimeDlls/);
   assert.match(hook, /!macro NSIS_HOOK_POSTUNINSTALL[\s\S]*Delete "\$INSTDIR\\crispasr\.dll"/);
 });

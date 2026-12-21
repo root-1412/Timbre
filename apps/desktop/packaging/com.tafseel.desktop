@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Tafseel
+GenericName=Audio Studio
+Comment=Local audio separation and AI model manager
+Exec=tafseel-desktop
+Icon=com.tafseel.desktop
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=audio;stem;separate;denoise;music;
+StartupNotify=true
+StartupWMClass=tafseel-desktop

@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.soundify.app"
+    namespace = "com.tafseel.app"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.soundify.app"
+        applicationId = "com.tafseel.app"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

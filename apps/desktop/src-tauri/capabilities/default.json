@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for the Soundify desktop window",
+  "description": "Default capabilities for the Tafseel desktop window",
   "windows": ["main"],
   "permissions": ["core:default", "dialog:default"]
 }

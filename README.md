@@ -1,14 +1,14 @@
-# Soundify
+# Tafseel
 
 A local audio studio for **Windows, Linux and Android** — and a bring-your-own-AI
 model design.
 
-Soundify is the interface and the tools. The AI models are optional, installed
+Tafseel is the interface and the tools. The AI models are optional, installed
 by the user, and suggested by the app based on the device it is running on.
 Nothing is uploaded: audio, video and model files stay on the machine.
 
-The name, the offline-first spirit and the feature set continue the previous
-Soundify app, which is archived under `safe to delete/` for reference.
+The offline-first spirit and the feature set continue the earlier Soundify
+project, which is archived under `safe to delete/` for reference.
 
 ## Status
 
@@ -65,12 +65,12 @@ cd apps/desktop
 ./scripts/install-linux.sh
 ```
 
-The launcher is `~/.local/bin/soundify-desktop`; it starts the app binary at
-`~/.local/lib/Soundify/soundify-desktop.bin` with the CrispASR C++/GGML
+The launcher is `~/.local/bin/tafseel-desktop`; it starts the app binary at
+`~/.local/lib/Tafseel/tafseel-desktop.bin` with the CrispASR C++/GGML
 libraries beside it. The same directory holds the GStreamer asset plugin used
 for audio preview. The script installs the icons under
 `~/.local/share/icons/hicolor` and adds
-`~/.local/share/applications/com.soundify.desktop`, so Soundify appears in the
+`~/.local/share/applications/com.tafseel.desktop`, so Tafseel appears in the
 app launcher with its icon. Re-run the script after rebuilding.
 
 `npm run tauri -- build --bundles deb appimage` builds Linux packages with the
@@ -92,9 +92,9 @@ Pushing a `vMAJOR.MINOR.PATCH` tag (or manually running the **Release**
 workflow with an existing tag) builds and verifies the Linux bundles and the
 Windows NSIS installer, generates a single `latest.json` with both platform
 assets, and publishes them to GitHub Releases. The in-app updater checks
-`https://github.com/root-1412/Soundify/releases/latest/download/latest.json`.
-Windows users need system `ffmpeg`/`ffprobe` on `PATH` (or `SOUNDIFY_FFMPEG`/
-`SOUNDIFY_FFPROBE`); see `docs/windows-build.md`. See `docs/release.md` for the
+`https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`.
+Windows users need system `ffmpeg`/`ffprobe` on `PATH` (or `TAFSEEL_FFMPEG`/
+`TAFSEEL_FFPROBE`); see `docs/windows-build.md`. See `docs/release.md` for the
 release tool and manual commands.
 
 ## Run the Android app
@@ -116,28 +116,28 @@ Framework.
 
 ```bash
 # What does this device have, and which model fits?
-mise exec -- cargo run -p soundify-cli -- doctor
+mise exec -- cargo run -p tafseel-cli -- doctor
 
 # Inspect the catalog
-mise exec -- cargo run -p soundify-cli -- catalog
-mise exec -- cargo run -p soundify-cli -- catalog --task music-4stem
+mise exec -- cargo run -p tafseel-cli -- catalog
+mise exec -- cargo run -p tafseel-cli -- catalog --task music-4stem
 
 # Rank models for one task
-mise exec -- cargo run -p soundify-cli -- models recommend --task clean-media
+mise exec -- cargo run -p tafseel-cli -- models recommend --task clean-media
 
 # Verify a downloaded model file, then import it
-mise exec -- cargo run -p soundify-cli -- models verify ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
-mise exec -- cargo run -p soundify-cli -- models import ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
-mise exec -- cargo run -p soundify-cli -- models list
+mise exec -- cargo run -p tafseel-cli -- models verify ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
+mise exec -- cargo run -p tafseel-cli -- models import ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
+mise exec -- cargo run -p tafseel-cli -- models list
 
 # Check GitHub Releases for an update
-mise exec -- cargo run -p soundify-cli -- update check \
-  --manifest https://github.com/root-1412/Soundify/releases/latest/download/latest.json
+mise exec -- cargo run -p tafseel-cli -- update check \
+  --manifest https://github.com/root-1412/Tafseel/releases/latest/download/latest.json
 ```
 
 ## How the model flow works
 
-1. Soundify probes the device locally.
+1. Tafseel probes the device locally.
 2. It shows the catalog entry that fits best, with size, RAM and estimated time.
 3. **Open install page** sends the user to the model's download page (GitHub or
    Hugging Face).
@@ -153,8 +153,8 @@ without shipping a new app.
 
 ```
 Cargo.toml                     Rust workspace
-crates/soundify-core/          hardware, catalog, recommendations, model store, updates
-crates/soundify-cli/           `soundify` command line
+crates/tafseel-core/          hardware, catalog, recommendations, model store, updates
+crates/tafseel-cli/           `tafseel` command line
 apps/desktop/                  Tauri v2 desktop shell (Rust + web UI)
 apps/android/                  Kotlin + Jetpack Compose Android shell
 assets/catalog/models.json     bundled model catalog (verified hashes)
@@ -164,7 +164,7 @@ docs/model-catalog.md          catalog schema and current entries
 
 ## Privacy
 
-Soundify uses the network only to:
+Tafseel uses the network only to:
 
 - check for app updates from GitHub Releases;
 - fetch the model catalog / download a model the user chose.

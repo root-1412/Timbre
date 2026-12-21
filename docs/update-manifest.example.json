@@ -5,17 +5,17 @@
   "published_at": "2026-12-09T00:00:00Z",
   "platforms": {
     "windows-x86_64": {
-      "url": "https://github.com/root-1412/Soundify/releases/download/v0.2.0/Soundify_0.2.0_x64-setup.exe",
+      "url": "https://github.com/root-1412/Tafseel/releases/download/v0.2.0/Tafseel_0.2.0_x64-setup.exe",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "size_bytes": 0
     },
     "linux-x86_64": {
-      "url": "https://github.com/root-1412/Soundify/releases/download/v0.2.0/Soundify_0.2.0_amd64.AppImage",
+      "url": "https://github.com/root-1412/Tafseel/releases/download/v0.2.0/Tafseel_0.2.0_amd64.AppImage",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "size_bytes": 0
     },
     "android-arm64": {
-      "url": "https://github.com/root-1412/Soundify/releases/download/v0.2.0/Soundify-0.2.0-arm64.apk",
+      "url": "https://github.com/root-1412/Tafseel/releases/download/v0.2.0/Tafseel-0.2.0-arm64.apk",
       "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
       "size_bytes": 0
     }

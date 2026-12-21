@@ -1,4 +1,4 @@
-# Soundify Linux Studio Redesign
+# Tafseel Linux Studio Redesign
 
 **Date:** 2026-12-09  
 **Status:** Proposed — awaiting approval  
@@ -6,7 +6,7 @@
 
 ## Intent
 
-Soundify is a local audio workspace: the user brings their own models, and the app helps them clean audio, work with stems, and finish a project without sending media anywhere.
+Tafseel is a local audio workspace: the user brings their own models, and the app helps them clean audio, work with stems, and finish a project without sending media anywhere.
 
 The current Linux build works, but it feels slow and looks like a generic AI dashboard. It exposes hardware diagnostics as a wall of stats, has no real home screen, and only exposes model management plus one Clean Media screen. The user wants a calm, fast, workstation-like app that starts clean, hides the machinery, and gives them the tools they actually use.
 
@@ -49,7 +49,7 @@ These would make the work a failure even if it technically runs:
 - Tauri v2 with the existing Rust workspace. The desktop app stays outside the root workspace and builds with its own lockfile.
 - Frontend stays plain HTML/CSS/ES modules with Vite. No Preact/React/Slint rewrite.
 - ONNX Runtime stays the inference runtime for ONNX models. FFmpeg stays a separate executable. Whisper uses a Rust binding when transcription lands.
-- Linux data lives under `~/.local/share/Soundify`:
+- Linux data lives under `~/.local/share/Tafseel`:
   - `models/` — verified model store
   - `separations/` — Clean Media runs
   - `projects/` — mixer and editor projects
@@ -58,7 +58,7 @@ These would make the work a failure even if it technically runs:
 - Preference ownership is split deliberately:
   - **localStorage** owns visual preferences that must apply before the first paint to avoid a theme flash: theme, accent, density, radius, motion, font scale, last tab.
   - **settings.json** owns preferences the Rust side needs: processing threads, default output folder, and update behavior.
-  - There is no duplicate key. Existing localStorage keys (`soundify.theme`, `soundify.accent`, `soundify.tab`) are kept and read as-is; no migration is needed.
+  - There is no duplicate key. Existing localStorage keys (`tafseel.theme`, `tafseel.accent`, `tafseel.tab`) are kept and read as-is; no migration is needed.
   - If localStorage is unavailable, the app uses the default visual theme and continues.
 - Network is only for update checks and pages the user explicitly opens. No background model downloads.
 - Nothing is pushed to a remote. The app is built and installed locally.
@@ -214,7 +214,7 @@ Use Web Audio in the webview:
 
 Export and analysis are Rust/FFmpeg work, not Web Audio offline rendering:
 
-- `soundify-engine` gains:
+- `tafseel-engine` gains:
   - `mix.rs` — sample-aligned stem mix, gain/pan/mute/solo/offset, master gain, loop render, WAV output.
   - `edit.rs` — trim, split, fade, gain, clip sequence rendering.
   - `analysis.rs` — peaks, RMS, true peak, silence ranges, loudness, spectrogram tiles.
@@ -247,10 +247,10 @@ The opening screen is deliberately sparse:
 
 ```text
 ┌──────────────────────────────────────────────┐
-│  ▮ Soundify      Home  Models  Studio  Tools ⚙│
+│  ▮ Tafseel      Home  Models  Studio  Tools ⚙│
 │                                              │
 │                                              │
-│                 Soundify                     │
+│                 Tafseel                     │
 │          Your local audio workspace          │
 │                                              │
 │                                              │
@@ -373,7 +373,7 @@ Themes:
 - Accents: existing mint/blue/violet/amber/rose/cyan/lime/orange, plus a custom hex color.
 - Customization controls: density (compact/comfortable), corner radius (square/soft/round), motion (full/reduced), font scale (90/100/110%).
 - Theme cards show a real preview surface and accent swatch; selecting applies immediately.
-- Store under localStorage keys `soundify.theme`, `soundify.accent`, `soundify.density`, `soundify.radius`, `soundify.motion`, `soundify.fontScale`, `soundify.tab`.
+- Store under localStorage keys `tafseel.theme`, `tafseel.accent`, `tafseel.density`, `tafseel.radius`, `tafseel.motion`, `tafseel.fontScale`, `tafseel.tab`.
 - These are applied synchronously before the first render so the chosen theme does not flash.
 - Deep links and keyboard `t` remain.
 

@@ -1,6 +1,6 @@
-# Soundify Desktop
+# Tafseel Desktop
 
-The Tauri v2 shell around `soundify-core`. It shows the local hardware, the
+The Tauri v2 shell around `tafseel-core`. It shows the local hardware, the
 recommended model for each task, the model download link, and the installed
 model list.
 

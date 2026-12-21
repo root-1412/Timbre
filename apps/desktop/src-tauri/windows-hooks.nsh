@@ -1,4 +1,4 @@
-; Bundle the CrispASR/GGML runtime DLLs next to soundify-desktop.exe.
+; Bundle the CrispASR/GGML runtime DLLs next to tafseel-desktop.exe.
 ;
 ; They are staged into src-tauri\target\release by stage-windows-runtime.rs,
 ; which runs in beforeBundleCommand after Cargo has built the CrispASR tree.
@@ -6,9 +6,9 @@
 ; before including this hook, so the DLL paths are independent of the
 ; generated installer script's location in target\release\nsis\x64.
 ; Install them in POSTINSTALL so the NSIS template has already stopped a
-; running copy of Soundify (releasing DLL locks) before overwriting files.
+; running copy of Tafseel (releasing DLL locks) before overwriting files.
 
-!macro SoundifyRuntimeDlls
+!macro TafseelRuntimeDlls
   SetOutPath "$INSTDIR"
   File /oname=crispasr.dll "${TAURIDIR}\target\release\crispasr.dll"
   File /oname=ggml.dll "${TAURIDIR}\target\release\ggml.dll"
@@ -19,7 +19,7 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  !insertmacro SoundifyRuntimeDlls
+  !insertmacro TafseelRuntimeDlls
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL

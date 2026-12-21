@@ -1,4 +1,4 @@
-# Soundify architecture
+# Tafseel architecture
 
 ## Goals
 
@@ -14,7 +14,7 @@
 
 | Layer | Choice |
 |---|---|
-| Core logic | **Rust** (`crates/soundify-core`) |
+| Core logic | **Rust** (`crates/tafseel-core`) |
 | Desktop UI | **Tauri v2** + system webview + plain HTML/CSS/JS (Vite) |
 | Android UI | Tauri v2 mobile, with small Kotlin plugins for Android-only APIs |
 | Model runtime | **ONNX Runtime** (`ort`) first; CrispASR for Cohere transcription; libDF for DeepFilterNet; audio.cpp for GGUF |
@@ -37,8 +37,8 @@ balance for this product.
 ## Workspace
 
 ```
-crates/soundify-core/     platform-independent logic (no UI)
-crates/soundify-cli/      `soundify` CLI: doctor, catalog, models, update
+crates/tafseel-core/     platform-independent logic (no UI)
+crates/tafseel-cli/      `tafseel` CLI: doctor, catalog, models, update
 apps/desktop/             Tauri shell (Rust + web UI)
 assets/catalog/models.json bundled catalog
 ```
@@ -144,7 +144,7 @@ Each release publishes one `latest.json`:
 }
 ```
 
-- Static URL: `https://github.com/root-1412/Soundify/releases/latest/download/latest.json`
+- Static URL: `https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`
   (not the API, to avoid rate limits).
 - Verify SHA-256; verify the manifest/artifact signature when signing is set up.
 - Download in the background, then prompt to restart.
