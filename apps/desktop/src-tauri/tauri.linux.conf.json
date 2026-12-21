@@ -7,18 +7,18 @@
       "appimage": {
         "bundleMediaFramework": true,
         "files": {
-          "usr/lib/Tafseel/libcrispasr.so.1": "target/release/libcrispasr.so.1",
-          "usr/lib/Tafseel/libggml.so.1": "target/release/libggml.so.1",
-          "usr/lib/Tafseel/libggml-base.so.1": "target/release/libggml-base.so.1",
-          "usr/lib/Tafseel/libggml-cpu.so.1": "target/release/libggml-cpu.so.1"
+          "usr/lib/Timbre/libcrispasr.so.1": "target/release/libcrispasr.so.1",
+          "usr/lib/Timbre/libggml.so.1": "target/release/libggml.so.1",
+          "usr/lib/Timbre/libggml-base.so.1": "target/release/libggml-base.so.1",
+          "usr/lib/Timbre/libggml-cpu.so.1": "target/release/libggml-cpu.so.1"
         }
       },
       "deb": {
         "files": {
-          "/usr/lib/Tafseel/libcrispasr.so.1": "target/release/libcrispasr.so.1",
-          "/usr/lib/Tafseel/libggml.so.1": "target/release/libggml.so.1",
-          "/usr/lib/Tafseel/libggml-base.so.1": "target/release/libggml-base.so.1",
-          "/usr/lib/Tafseel/libggml-cpu.so.1": "target/release/libggml-cpu.so.1"
+          "/usr/lib/Timbre/libcrispasr.so.1": "target/release/libcrispasr.so.1",
+          "/usr/lib/Timbre/libggml.so.1": "target/release/libggml.so.1",
+          "/usr/lib/Timbre/libggml-base.so.1": "target/release/libggml-base.so.1",
+          "/usr/lib/Timbre/libggml-cpu.so.1": "target/release/libggml-cpu.so.1"
         }
       }
     }

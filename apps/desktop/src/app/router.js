@@ -93,7 +93,7 @@ export function setTab(tab, { updateUrl = true, remember = true } = {}) {
   }
   void renderCurrentView();
   if (next === "models" || next === "settings") {
-    window.dispatchEvent(new CustomEvent("tafseel:dashboard-needed"));
+    window.dispatchEvent(new CustomEvent("timbre:dashboard-needed"));
   }
 }
 
@@ -108,7 +108,7 @@ export function cycleTheme() {
   state.theme = next.id;
   writeSetting(STORAGE.theme, next.id);
   applyAppearance();
-  document.dispatchEvent(new CustomEvent("tafseel:appearance"));
+  document.dispatchEvent(new CustomEvent("timbre:appearance"));
 }
 
 function tabFromUrl() {
@@ -151,7 +151,7 @@ export function setupRouter() {
     else if (event.key === "ArrowLeft") setTab(nextTab(state.tab, -1));
     else if (event.key.toLowerCase() === "t") cycleTheme();
     else if (event.key === "Escape") {
-      document.dispatchEvent(new CustomEvent("tafseel:escape"));
+      document.dispatchEvent(new CustomEvent("timbre:escape"));
     }
   });
 

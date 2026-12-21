@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Timbre
+GenericName=Audio Studio
+Comment=Local audio separation and AI model manager
+Exec=timbre-desktop
+Icon=com.timbre.desktop
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=audio;stem;separate;denoise;music;
+StartupNotify=true
+StartupWMClass=timbre-desktop

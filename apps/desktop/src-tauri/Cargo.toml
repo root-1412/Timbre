@@ -1,11 +1,11 @@
 [package]
-name = "tafseel-desktop"
+name = "timbre-desktop"
 version = "0.1.1"
-description = "Tafseel desktop shell"
+description = "Timbre desktop shell"
 edition = "2021"
 rust-version = "1.77.2"
 license = "MIT"
-repository = "https://github.com/root-1412/Tafseel"
+repository = "https://github.com/root-1412/Timbre"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -15,9 +15,9 @@ dirs = "6"
 open = "5"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tafseel-asr = { path = "../../../crates/tafseel-asr" }
-tafseel-core = { path = "../../../crates/tafseel-core" }
-tafseel-engine = { path = "../../../crates/tafseel-engine" }
+timbre-asr = { path = "../../../crates/timbre-asr" }
+timbre-core = { path = "../../../crates/timbre-core" }
+timbre-engine = { path = "../../../crates/timbre-engine" }
 tauri = { version = "2", features = ["protocol-asset", "image-png"] }
 tauri-plugin-dialog = "2"
 

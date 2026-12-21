@@ -5,19 +5,19 @@ use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tafseel_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
-use tafseel_core::catalog::Task;
-use tafseel_core::modelstore::ModelStore;
-use tafseel_core::recommend::{Recommendation, Recommender};
-use tafseel_core::update::{download_asset, verify_asset_signature, verify_downloaded_asset};
-use tafseel_core::{
-    current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TafseelSettings,
+use tauri::{Emitter, Manager, State};
+use timbre_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
+use timbre_core::catalog::Task;
+use timbre_core::modelstore::ModelStore;
+use timbre_core::recommend::{Recommendation, Recommender};
+use timbre_core::update::{download_asset, verify_asset_signature, verify_downloaded_asset};
+use timbre_core::{
+    current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TimbreSettings,
     UpdateAsset, UpdateManifest,
 };
-use tafseel_engine::{
+use timbre_engine::{
     separate_file, BsRoformerModel, MixInput, MusicSeparationOptions, SeparationOptions,
 };
-use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
 struct TaskRecommendations {
@@ -81,7 +81,7 @@ struct UpdateCheck {
     latest: String,
     update_available: bool,
     notes: String,
-    asset: Option<tafseel_core::UpdateAsset>,
+    asset: Option<timbre_core::UpdateAsset>,
 }
 
 #[derive(Serialize)]
@@ -99,7 +99,7 @@ struct UpdateInstall {
 #[derive(Serialize)]
 struct PreflightReport {
     ok: bool,
-    issues: Vec<tafseel_core::preflight::PreflightIssue>,
+    issues: Vec<timbre_core::preflight::PreflightIssue>,
 }
 
 #[derive(Serialize)]
@@ -128,13 +128,13 @@ const DEFAULT_UPDATE_URL: &str = concat!(
     "/releases/latest/download/latest.json"
 );
 
-const UPDATE_PUBLIC_KEY: Option<&str> = option_env!("TAFSEEL_UPDATE_PUBLIC_KEY");
+const UPDATE_PUBLIC_KEY: Option<&str> = option_env!("TIMBRE_UPDATE_PUBLIC_KEY");
 
 fn update_public_key() -> Result<&'static str, String> {
     UPDATE_PUBLIC_KEY
         .map(str::trim)
         .filter(|key| !key.is_empty())
-        .ok_or_else(|| "TAFSEEL_UPDATE_PUBLIC_KEY was not set when Tafseel was built".to_string())
+        .ok_or_else(|| "TIMBRE_UPDATE_PUBLIC_KEY was not set when Timbre was built".to_string())
 }
 
 /// Make `asset://` audio work in an installed build.
@@ -143,7 +143,7 @@ fn update_public_key() -> Result<&'static str, String> {
 /// binary is not marked as packaged, so Tauri never adds the plugin directory
 /// to `GST_PLUGIN_PATH`; WebKit then shows every stem as "Error". Bundled
 /// deb builds ship the plugin in the Tauri resource directory
-/// (`/usr/lib/Tafseel/gstreamer-1.0`); AppImage builds with
+/// (`/usr/lib/Timbre/gstreamer-1.0`); AppImage builds with
 /// `bundleMediaFramework` place it in `/usr/lib/gstreamer-1.0`.
 fn setup_asset_media_plugin() {
     let mut candidates = Vec::new();
@@ -152,7 +152,7 @@ fn setup_asset_media_plugin() {
             PathBuf::from(home)
                 .join(".local")
                 .join("lib")
-                .join("Tafseel")
+                .join("Timbre")
                 .join("gstreamer-1.0"),
         );
     }
@@ -162,7 +162,7 @@ fn setup_asset_media_plugin() {
             appdir
                 .join("usr")
                 .join("lib")
-                .join("Tafseel")
+                .join("Timbre")
                 .join("gstreamer-1.0"),
         );
         candidates.push(appdir.join("usr").join("lib").join("gstreamer-1.0"));
@@ -173,13 +173,13 @@ fn setup_asset_media_plugin() {
             candidates.push(
                 dir.join("..")
                     .join("lib")
-                    .join("Tafseel")
+                    .join("Timbre")
                     .join("gstreamer-1.0"),
             );
             candidates.push(dir.join("..").join("lib").join("gstreamer-1.0"));
         }
     }
-    candidates.push(PathBuf::from("/usr/lib/Tafseel").join("gstreamer-1.0"));
+    candidates.push(PathBuf::from("/usr/lib/Timbre").join("gstreamer-1.0"));
 
     let Some(plugin_dir) = candidates.into_iter().find(|path| path.is_dir()) else {
         return;
@@ -221,7 +221,7 @@ fn command_available(name: &str) -> bool {
 }
 
 fn probe_duration(input: &str) -> Option<f64> {
-    let ffprobe = std::env::var("TAFSEEL_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
+    let ffprobe = std::env::var("TIMBRE_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
     let output = std::process::Command::new(ffprobe)
         .args([
             "-v",
@@ -252,7 +252,7 @@ async fn preflight_separation(
     model_path: String,
     input_path: String,
 ) -> Result<PreflightReport, String> {
-    use tafseel_core::preflight::{self, PreflightInput, PreflightIssue, Severity};
+    use timbre_core::preflight::{self, PreflightInput, PreflightIssue, Severity};
 
     let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
@@ -278,11 +278,11 @@ async fn preflight_separation(
             });
         }
 
-        let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
         if !command_available(&ffmpeg) {
             issues.push(PreflightIssue {
                 severity: Severity::Error,
-                message: "FFmpeg was not found. Install it or set TAFSEEL_FFMPEG.".to_string(),
+                message: "FFmpeg was not found. Install it or set TIMBRE_FFMPEG.".to_string(),
             });
         }
 
@@ -357,8 +357,8 @@ fn list_installed_models() -> Result<Vec<InstalledModel>, String> {
 }
 
 #[tauri::command]
-fn get_settings() -> TafseelSettings {
-    TafseelSettings::load()
+fn get_settings() -> TimbreSettings {
+    TimbreSettings::load()
 }
 
 #[tauri::command]
@@ -367,7 +367,7 @@ fn app_version() -> String {
 }
 
 #[tauri::command]
-fn save_settings(settings: TafseelSettings) -> Result<(), String> {
+fn save_settings(settings: TimbreSettings) -> Result<(), String> {
     settings.save().map_err(|error| error.to_string())
 }
 
@@ -375,7 +375,7 @@ fn save_settings(settings: TafseelSettings) -> Result<(), String> {
 async fn verify_model(
     path: String,
     model_id: String,
-) -> Result<Vec<tafseel_core::ModelFile>, String> {
+) -> Result<Vec<timbre_core::ModelFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = ModelCatalog::builtin().map_err(|error| error.to_string())?;
         let entry = catalog
@@ -391,7 +391,7 @@ async fn verify_model(
 async fn import_model(
     path: String,
     model_id: String,
-) -> Result<tafseel_core::InstalledModel, String> {
+) -> Result<timbre_core::InstalledModel, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = ModelCatalog::builtin().map_err(|error| error.to_string())?;
         let entry = catalog
@@ -410,7 +410,7 @@ async fn import_model(
 async fn check_update(manifest_url: Option<String>) -> Result<UpdateCheck, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let url = manifest_url
-            .or_else(|| std::env::var("TAFSEEL_UPDATE_URL").ok())
+            .or_else(|| std::env::var("TIMBRE_UPDATE_URL").ok())
             .unwrap_or_else(|| DEFAULT_UPDATE_URL.to_string());
         let manifest = UpdateManifest::fetch(&url).map_err(|error| error.to_string())?;
         let current = env!("CARGO_PKG_VERSION").to_string();
@@ -447,7 +447,7 @@ fn update_file_name(url: &str) -> String {
         })
         .collect();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        "Tafseel-update".to_string()
+        "Timbre-update".to_string()
     } else {
         cleaned
     }
@@ -473,7 +473,7 @@ fn update_download_path(
     let base = root.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Tafseel")
+            .join("Timbre")
     });
     Ok(base
         .join("updates")
@@ -520,7 +520,7 @@ fn install_linux_appimage(downloaded: &Path, destination: &Path) -> Result<(), S
     std::fs::copy(destination, &backup)
         .map_err(|error| format!("could not back up the current AppImage: {error}"))?;
 
-    let temp = parent.join(format!(".Tafseel-update-{}.AppImage", std::process::id()));
+    let temp = parent.join(format!(".Timbre-update-{}.AppImage", std::process::id()));
     let result = (|| -> Result<(), String> {
         std::fs::copy(downloaded, &temp)
             .map_err(|error| format!("could not stage the new AppImage: {error}"))?;
@@ -543,7 +543,7 @@ fn windows_update_installer_args() -> [&'static str; 3] {
 
 #[cfg(any(target_os = "windows", test))]
 fn windows_update_install_message(version: &str) -> String {
-    format!("Tafseel {version} installer started; the app will relaunch when it finishes.")
+    format!("Timbre {version} installer started; the app will relaunch when it finishes.")
 }
 
 fn install_update_sync(
@@ -571,7 +571,7 @@ fn install_update_sync(
         install_linux_appimage(path, &current)?;
         Ok(UpdateInstall {
             restart_required: true,
-            message: format!("Tafseel {version} is installed. Restart to use it."),
+            message: format!("Timbre {version} is installed. Restart to use it."),
         })
     }
 
@@ -620,7 +620,7 @@ fn separation_dir(root: Option<PathBuf>) -> PathBuf {
     let base = root.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Tafseel")
+            .join("Timbre")
             .join("separations")
     });
     let stamp = SystemTime::now()
@@ -634,7 +634,7 @@ fn music_separation_dir(root: Option<PathBuf>) -> PathBuf {
     let base = root.unwrap_or_else(|| {
         dirs::data_dir()
             .unwrap_or_else(std::env::temp_dir)
-            .join("Tafseel")
+            .join("Timbre")
             .join("music-separations")
     });
     let stamp = SystemTime::now()
@@ -657,7 +657,7 @@ fn decode_to_wav(
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+    let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
     let result = std::process::Command::new(&ffmpeg)
         .arg("-y")
         .arg("-hide_banner")
@@ -696,7 +696,7 @@ async fn run_separation(
     output_dir: Option<String>,
 ) -> Result<SeparationOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TafseelSettings::load();
+        let settings = TimbreSettings::load();
         let output_dir = output_dir
             .map(PathBuf::from)
             .unwrap_or_else(|| separation_dir(settings.output_dir.clone().map(PathBuf::from)));
@@ -708,7 +708,7 @@ async fn run_separation(
             .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
 
         let temporary = output_dir.join("input-48k.wav");
-        let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
         let status = std::process::Command::new(&ffmpeg)
             .arg("-y")
             .arg("-hide_banner")
@@ -763,7 +763,7 @@ async fn run_separation(
         Ok(SeparationOutcome {
             output_dir: result.output_dir.display().to_string(),
             files,
-            peak_clean: tafseel_engine::wav::peak(&result.clean),
+            peak_clean: timbre_engine::wav::peak(&result.clean),
         })
     })
     .await
@@ -777,7 +777,7 @@ async fn run_music_separation(
     input_path: String,
 ) -> Result<MusicSeparationOutcome, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TafseelSettings::load();
+        let settings = TimbreSettings::load();
         let threads = settings.effective_threads();
         let output_dir = music_separation_dir(settings.output_dir.clone().map(PathBuf::from));
         std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
@@ -789,7 +789,7 @@ async fn run_music_separation(
 
         let temporary = cache_audio_path();
         decode_to_wav(&input_path, &temporary, 44_100, 2)?;
-        let input = match tafseel_engine::read_wav(&temporary) {
+        let input = match timbre_engine::read_wav(&temporary) {
             Ok(input) => input,
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
@@ -869,7 +869,7 @@ struct MixStem {
 fn cache_audio_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)
-        .join("Tafseel")
+        .join("Timbre")
         .join("cache")
         .join("audio")
 }
@@ -891,7 +891,7 @@ async fn prepare_audio(path: String) -> Result<String, String> {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let temporary = output.with_extension("tmp.wav");
-        let ffmpeg = std::env::var("TAFSEEL_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
         let status = match std::process::Command::new(&ffmpeg)
             .arg("-y")
             .arg("-hide_banner")
@@ -942,7 +942,7 @@ async fn render_mix(
             if stem.mute {
                 continue;
             }
-            let audio = tafseel_engine::wav::read_wav(Path::new(&stem.path))
+            let audio = timbre_engine::wav::read_wav(Path::new(&stem.path))
                 .map_err(|error| error.to_string())?;
             inputs.push(MixInput {
                 audio,
@@ -956,12 +956,12 @@ async fn render_mix(
             return Err("add at least one audible stem".to_string());
         }
 
-        let mixed = tafseel_engine::render_mix(&inputs, master_gain_db)
+        let mixed = timbre_engine::render_mix(&inputs, master_gain_db)
             .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        tafseel_engine::wav::write_pcm16(Path::new(&output_path), &mixed, 1.0)
+        timbre_engine::wav::write_pcm16(Path::new(&output_path), &mixed, 1.0)
             .map_err(|error| error.to_string())?;
         Ok(output_path)
     })
@@ -980,15 +980,15 @@ async fn render_editor(
     gain_db: f32,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let audio = tafseel_engine::wav::read_wav(Path::new(&source_path))
+        let audio = timbre_engine::wav::read_wav(Path::new(&source_path))
             .map_err(|error| error.to_string())?;
         let edited =
-            tafseel_engine::render_edit(&audio, trim_start, trim_end, fade_in, fade_out, gain_db)
+            timbre_engine::render_edit(&audio, trim_start, trim_end, fade_in, fade_out, gain_db)
                 .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        tafseel_engine::wav::write_pcm16(Path::new(&output_path), &edited, 1.0)
+        timbre_engine::wav::write_pcm16(Path::new(&output_path), &edited, 1.0)
             .map_err(|error| error.to_string())?;
         Ok(output_path)
     })
@@ -1027,9 +1027,9 @@ async fn transcribe_audio(
     model_path: String,
     input_path: String,
     language: Option<String>,
-) -> Result<tafseel_asr::Transcript, String> {
+) -> Result<timbre_asr::Transcript, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TafseelSettings::load();
+        let settings = TimbreSettings::load();
         let threads = settings.effective_threads();
 
         // The backend wants 16 kHz mono PCM, so decode the source once into
@@ -1046,7 +1046,7 @@ async fn transcribe_audio(
             emit_transcription_progress(&app, 0.0, STAGE_FAILED);
             return Err(error);
         }
-        let decoded = match tafseel_engine::wav::read_wav(&temporary) {
+        let decoded = match timbre_engine::wav::read_wav(&temporary) {
             Ok(audio) => audio,
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
@@ -1067,7 +1067,7 @@ async fn transcribe_audio(
         drop(decoded);
 
         emit_transcription_progress(&app, 0.05, STAGE_LOADING_MODEL);
-        let model = match tafseel_asr::TranscribeModel::load(Path::new(&model_path), threads) {
+        let model = match timbre_asr::TranscribeModel::load(Path::new(&model_path), threads) {
             Ok(model) => model,
             Err(error) => {
                 emit_transcription_progress(&app, 0.05, STAGE_FAILED);
@@ -1076,7 +1076,7 @@ async fn transcribe_audio(
         };
 
         emit_transcription_progress(&app, 0.15, STAGE_TRANSCRIBING);
-        let options = tafseel_asr::TranscribeOptions {
+        let options = timbre_asr::TranscribeOptions {
             threads,
             // A blank language means "let the model decide", like `None`.
             language: language
@@ -1174,7 +1174,7 @@ fn main() {
             open_path,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Tafseel");
+        .expect("error while running Timbre");
 }
 
 #[cfg(test)]
@@ -1188,7 +1188,7 @@ mod tests {
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
         let dir =
-            std::env::temp_dir().join(format!("tafseel-{name}-{}-{nanos}", std::process::id()));
+            std::env::temp_dir().join(format!("timbre-{name}-{}-{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("could not create the scratch directory");
         dir
     }
@@ -1227,7 +1227,7 @@ mod tests {
     fn update_url_points_at_this_repository() {
         assert_eq!(
             DEFAULT_UPDATE_URL,
-            "https://github.com/root-1412/Tafseel/releases/latest/download/latest.json"
+            "https://github.com/root-1412/Timbre/releases/latest/download/latest.json"
         );
         assert_eq!(
             DEFAULT_UPDATE_URL,
@@ -1243,7 +1243,7 @@ mod tests {
         let root = scratch_dir("update-path");
         let path = update_download_path(
             "0.2.0",
-            "https://example.test/releases/download/v0.2.0/Tafseel-0.2.0.AppImage?token=abc",
+            "https://example.test/releases/download/v0.2.0/Timbre-0.2.0.AppImage?token=abc",
             Some(root.clone()),
         )
         .expect("the path should be accepted");
@@ -1252,7 +1252,7 @@ mod tests {
             path,
             root.join("updates")
                 .join("0.2.0")
-                .join("Tafseel-0.2.0.AppImage")
+                .join("Timbre-0.2.0.AppImage")
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1276,17 +1276,17 @@ mod tests {
 
     #[test]
     fn update_file_name_falls_back_when_the_url_has_no_usable_name() {
-        assert_eq!(update_file_name("https://example.test/"), "Tafseel-update");
+        assert_eq!(update_file_name("https://example.test/"), "Timbre-update");
         assert_eq!(
-            update_file_name("https://example.test/assets/Tafseel.deb"),
-            "Tafseel.deb"
+            update_file_name("https://example.test/assets/Timbre.deb"),
+            "Timbre.deb"
         );
     }
 
     #[test]
     fn install_update_rejects_tampered_artifact_before_installing() {
         let dir = scratch_dir("update-tampered");
-        let current = dir.join("Tafseel.AppImage");
+        let current = dir.join("Timbre.AppImage");
         let downloaded = dir.join("downloaded.AppImage");
         std::fs::write(&current, b"old version").unwrap();
         std::fs::write(&downloaded, b"tampered payload").unwrap();
@@ -1315,7 +1315,7 @@ mod tests {
         };
         assert!(error.contains("signature"), "{error}");
         assert_eq!(std::fs::read(&current).unwrap(), b"old version");
-        assert!(!dir.join("Tafseel.AppImage.previous").exists());
+        assert!(!dir.join("Timbre.AppImage.previous").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1325,7 +1325,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = scratch_dir("update-appimage");
-        let current = dir.join("Tafseel.AppImage");
+        let current = dir.join("Timbre.AppImage");
         let downloaded = dir.join("downloaded.AppImage");
         std::fs::write(&current, b"old version").unwrap();
         std::fs::write(&downloaded, b"new version").unwrap();
@@ -1334,7 +1334,7 @@ mod tests {
 
         assert_eq!(std::fs::read(&current).unwrap(), b"new version");
         assert_eq!(
-            std::fs::read(dir.join("Tafseel.AppImage.previous")).unwrap(),
+            std::fs::read(dir.join("Timbre.AppImage.previous")).unwrap(),
             b"old version"
         );
         assert_ne!(

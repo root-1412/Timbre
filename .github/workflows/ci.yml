@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: crates/tafseel-asr
+        working-directory: crates/timbre-asr
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.85.0
@@ -39,7 +39,7 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: crates/tafseel-asr
+          workspaces: crates/timbre-asr
       - name: Build tools
         run: sudo apt-get update && sudo apt-get install -y cmake
       - name: Format

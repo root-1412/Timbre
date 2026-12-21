@@ -282,7 +282,7 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos();
             let path = env::temp_dir().join(format!(
-                "tafseel-stage-windows-{label}-{}-{stamp}",
+                "timbre-stage-windows-{label}-{}-{stamp}",
                 process::id()
             ));
             fs::create_dir_all(&path).unwrap();

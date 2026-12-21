@@ -28,12 +28,12 @@
     const motions = ["full", "reduced"];
     const fontScales = ["90", "100", "110"];
     const isHex = (value) => /^#[0-9a-f]{6}$/i.test(value || "");
-    const theme = get("tafseel.theme", "dark");
-    const accent = get("tafseel.accent", "mint");
-    const density = get("tafseel.density", "comfortable");
-    const radius = get("tafseel.radius", "soft");
-    const motion = get("tafseel.motion", "full");
-    const fontScale = get("tafseel.fontScale", "100");
+    const theme = get("timbre.theme", "dark");
+    const accent = get("timbre.accent", "mint");
+    const density = get("timbre.density", "comfortable");
+    const radius = get("timbre.radius", "soft");
+    const motion = get("timbre.motion", "full");
+    const fontScale = get("timbre.fontScale", "100");
     const resolved =
       theme === "system"
         ? matchMedia("(prefers-color-scheme: light)").matches

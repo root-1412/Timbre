@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make Tafseel's Linux desktop start instantly, open on a clean Home screen, hide the hardware stat wall, and apply the new theme/customization system without breaking the existing model and Clean Media flows.
+**Goal:** Make Timbre's Linux desktop start instantly, open on a clean Home screen, hide the hardware stat wall, and apply the new theme/customization system without breaking the existing model and Clean Media flows.
 
 **Architecture:** Keep Tauri v2 and the Rust core. Add one cached, async `get_dashboard` command; split the frontend into small ES modules with a shell, router, Home, Models, Studio, and Settings views; replace the gradient dashboard CSS with flat theme-token surfaces. Phase 1 does not add the six tools; it prepares the shell they will plug into.
 
@@ -40,23 +40,23 @@ These are the failure modes most likely to hurt a real user in this phase. Each 
 ### Task 1: Fast hardware probe and backend settings
 
 **Files:**
-- Modify: `crates/tafseel-core/src/hardware.rs`
-- Modify: `crates/tafseel-core/src/lib.rs`
-- Modify: `crates/tafseel-core/Cargo.toml`
-- Create: `crates/tafseel-core/src/settings.rs`
-- Test: `crates/tafseel-core/src/settings.rs` (inline `#[cfg(test)]`)
+- Modify: `crates/timbre-core/src/hardware.rs`
+- Modify: `crates/timbre-core/src/lib.rs`
+- Modify: `crates/timbre-core/Cargo.toml`
+- Create: `crates/timbre-core/src/settings.rs`
+- Test: `crates/timbre-core/src/settings.rs` (inline `#[cfg(test)]`)
 
 **Interfaces:**
 - Consumes: existing `HardwareProfile`, `CpuFeatures`, `ModelCatalog`.
 - Produces:
   - `pub fn current_platform_key() -> String` in `hardware.rs`
-  - `pub struct TafseelSettings { pub processing_threads: usize, pub output_dir: Option<String> }`
-  - `impl TafseelSettings { pub fn load() -> Self; pub fn save(&self) -> std::io::Result<()>; pub fn load_from(path: &Path) -> Self; pub fn save_to(&self, path: &Path) -> std::io::Result<()>; pub fn effective_threads(&self) -> usize; }`
+  - `pub struct TimbreSettings { pub processing_threads: usize, pub output_dir: Option<String> }`
+  - `impl TimbreSettings { pub fn load() -> Self; pub fn save(&self) -> std::io::Result<()>; pub fn load_from(path: &Path) -> Self; pub fn save_to(&self, path: &Path) -> std::io::Result<()>; pub fn effective_threads(&self) -> usize; }`
   - `pub mod settings;` and re-export from `lib.rs`
 
 - [ ] **Step 1: Write failing settings tests**
 
-In `crates/tafseel-core/src/settings.rs`, add tests for:
+In `crates/timbre-core/src/settings.rs`, add tests for:
 - default is 4 threads and `output_dir: None`
 - `save_to` then `load_from` round-trips both fields
 - missing file returns defaults
@@ -68,28 +68,28 @@ Use `tempfile::tempdir()`.
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `mise exec -- cargo test -p tafseel-core settings -v`  
+Run: `mise exec -- cargo test -p timbre-core settings -v`  
 Expected: FAIL because `settings` module/types do not exist.
 
-- [ ] **Step 3: Implement `TafseelSettings`**
+- [ ] **Step 3: Implement `TimbreSettings`**
 
-Use `serde::{Serialize, Deserialize}`. Default path is `dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Tafseel").join("settings.json")`. `save_to` creates the parent directory and writes a temporary sibling then renames it. `load_from` returns defaults on read/parse errors. `effective_threads` returns 4 for 0 and clamps to `1..=32`.
+Use `serde::{Serialize, Deserialize}`. Default path is `dirs::data_dir().unwrap_or_else(std::env::temp_dir).join("Timbre").join("settings.json")`. `save_to` creates the parent directory and writes a temporary sibling then renames it. `load_from` returns defaults on read/parse errors. `effective_threads` returns 4 for 0 and clamps to `1..=32`.
 
 - [ ] **Step 4: Optimize `HardwareProfile::detect`**
 
-Replace `System::new_all()` + `refresh_all()` with a targeted refresh: create `System::new()`, call `refresh_memory()` and `refresh_cpu_all()`, and keep `System::physical_core_count()`. Replace `Disks::new_with_refreshed_list()` with `fs2::available_space` on the Tafseel data directory, falling back to 0. Add `fs2 = "0.4"` to `crates/tafseel-core/Cargo.toml`.
+Replace `System::new_all()` + `refresh_all()` with a targeted refresh: create `System::new()`, call `refresh_memory()` and `refresh_cpu_all()`, and keep `System::physical_core_count()`. Replace `Disks::new_with_refreshed_list()` with `fs2::available_space` on the Timbre data directory, falling back to 0. Add `fs2 = "0.4"` to `crates/timbre-core/Cargo.toml`.
 
 Add `pub fn current_platform_key() -> String` using the existing private `current_os()`/`current_arch()` and `normalize_os`/`normalize_arch`; `HardwareProfile::platform_key` may call it or keep its current body. Add a test that `current_platform_key()` equals the profile's key.
 
 - [ ] **Step 5: Run the tests**
 
-Run: `mise exec -- cargo test -p tafseel-core -v`  
+Run: `mise exec -- cargo test -p timbre-core -v`  
 Expected: all tests pass, including the existing hardware and catalog tests.
 
 - [ ] **Step 6: Commit**
 
 ```bash
-git add crates/tafseel-core
+git add crates/timbre-core
 git commit -m "perf: cache-friendly hardware probe and app settings"
 ```
 
@@ -102,12 +102,12 @@ git commit -m "perf: cache-friendly hardware probe and app settings"
 - Modify: `apps/desktop/src-tauri/Cargo.toml` (only if a dependency is needed)
 
 **Interfaces:**
-- Consumes: `HardwareProfile`, `ModelCatalog`, `Recommender`, `ModelStore`, `TafseelSettings`, `current_platform_key`.
+- Consumes: `HardwareProfile`, `ModelCatalog`, `Recommender`, `ModelStore`, `TimbreSettings`, `current_platform_key`.
 - Produces:
   - `struct AppState { hardware: OnceLock<HardwareProfile>, catalog: OnceLock<Result<ModelCatalog, String>> }` (derive `Clone` if `OnceLock` allows; otherwise use `Arc<AppState>`)
   - `#[tauri::command] async fn get_dashboard(state: State<'_, AppState>) -> Result<DashboardPayload, String>`
-  - `#[tauri::command] fn get_settings() -> TafseelSettings`
-  - `#[tauri::command] fn save_settings(settings: TafseelSettings) -> Result<(), String>`
+  - `#[tauri::command] fn get_settings() -> TimbreSettings`
+  - `#[tauri::command] fn save_settings(settings: TimbreSettings) -> Result<(), String>`
   - `DashboardPayload { hardware, catalog, tasks, installed }`
   - `recommend_models`, `get_catalog`, `list_installed_models` remain registered for compatibility but reuse the cache where possible.
 
@@ -127,7 +127,7 @@ Clone the managed state into `tauri::async_runtime::spawn_blocking`, compute the
 
 - [ ] **Step 3: Wire settings into separation**
 
-Load `TafseelSettings` in `run_separation`. Use `SeparationOptions { threads: settings.effective_threads(), ..SeparationOptions::default() }`. If `settings.output_dir` is set, use it as the default output root; otherwise keep `default_separation_dir()`.
+Load `TimbreSettings` in `run_separation`. Use `SeparationOptions { threads: settings.effective_threads(), ..SeparationOptions::default() }`. If `settings.output_dir` is set, use it as the default output root; otherwise keep `default_separation_dir()`.
 
 - [ ] **Step 4: Register commands and manage state**
 
@@ -141,7 +141,7 @@ Register `get_dashboard`, `get_settings`, and `save_settings` in `generate_handl
 
 Run:
 ```bash
-mise exec -- cargo test -p tafseel-core
+mise exec -- cargo test -p timbre-core
 cd apps/desktop/src-tauri && mise exec -- cargo check
 ```
 Expected: cache/settings tests pass; the Tauri crate checks without errors.
@@ -149,7 +149,7 @@ Expected: cache/settings tests pass; the Tauri crate checks without errors.
 - [ ] **Step 6: Commit**
 
 ```bash
-git add apps/desktop/src-tauri crates/tafseel-core
+git add apps/desktop/src-tauri crates/timbre-core
 git commit -m "perf: serve one cached dashboard payload"
 ```
 
@@ -235,7 +235,7 @@ git commit -m "refactor: split frontend helpers into tested modules"
 - [ ] **Step 1: Replace `index.html` with the shell**
 
 Keep:
-- brand mark and “Tafseel”
+- brand mark and “Timbre”
 - nav buttons: Home, Models, Studio
 - actions: hidden Update pill, Check updates, Settings gear
 - `<main id="view">`
@@ -257,7 +257,7 @@ Remove all static Models/Studio/Installed/Settings panels; views render into `#v
 - `t` cycles themes
 - `Esc` closes the Tools menu (when it exists later)
 
-Unknown tabs go Home. `setTab` writes `tafseel.tab` and updates the nav active state without a full page reload.
+Unknown tabs go Home. `setTab` writes `timbre.tab` and updates the nav active state without a full page reload.
 
 `shell.js` binds nav buttons, the Settings gear, Check updates, and the hidden Update pill. It must not add tool links in Phase 1.
 
@@ -284,7 +284,7 @@ If `get_dashboard` fails, keep Home usable and show a toast; do not blank the ap
 
 - [ ] **Step 6: Add debug timing**
 
-When `?debug=1`, expose `window.__tafseel = { state, marks: performance.getEntriesByType("mark") }` and log shell/dashboard durations.
+When `?debug=1`, expose `window.__timbre = { state, marks: performance.getEntriesByType("mark") }` and log shell/dashboard durations.
 
 - [ ] **Step 7: Verify**
 
@@ -452,7 +452,7 @@ Every theme sets the surface/text tokens. Every accent sets only accent tokens. 
 
 Themes: `dark`, `amoled`, `midnight`, `light`, `nord`, `gruvbox`, `catppuccin`, `tokyo`, `rose-pine`, `solarized`, `paper`, `high-contrast`; `system` resolves to dark/light.
 
-Accents: existing eight plus `custom` (hex from `tafseel.accentCustom`). Ensure text on accent backgrounds uses `--accent-ink`.
+Accents: existing eight plus `custom` (hex from `timbre.accentCustom`). Ensure text on accent backgrounds uses `--accent-ink`.
 
 - [ ] **Step 3: Remove the AI-dashboard look**
 
@@ -503,7 +503,7 @@ git commit -m "style: flat studio surfaces and deep theme customization"
 ```bash
 mise exec -- cargo fmt --check
 mise exec -- cargo clippy --workspace --all-targets -- -D warnings
-mise exec -- cargo test -p tafseel-core -p tafseel-engine
+mise exec -- cargo test -p timbre-core -p timbre-engine
 cd apps/desktop && npm test && npm run build
 cd apps/desktop/src-tauri && mise exec -- cargo clippy -- -D warnings
 ```
@@ -516,7 +516,7 @@ Expected: no failures.
 cd apps/desktop && ./scripts/install-linux.sh
 ```
 
-Expected: `~/.local/bin/tafseel-desktop` is replaced and the desktop entry still launches.
+Expected: `~/.local/bin/timbre-desktop` is replaced and the desktop entry still launches.
 
 - [ ] **Step 3: Measure startup**
 
@@ -551,6 +551,6 @@ git commit -m "chore: verify and install the Linux foundation build"
 
 **Spec coverage:** Phase 1 covers startup performance, one dashboard payload, the Home shell/header, Models without the stat wall, Studio preservation, Settings, themes/customization, and the local install path. Tools, editor, transcription, and karaoke are explicitly out of this plan and get their own plans.
 
-**Type consistency:** `TafseelSettings` fields are `processing_threads` and `output_dir`; the frontend uses those exact names. `get_dashboard` returns `hardware`, `catalog`, `tasks`, `installed`; the frontend state uses the same names. `TABS` uses `home`, `models`, `studio`, `settings`; the legacy `installed` tab maps to `models`.
+**Type consistency:** `TimbreSettings` fields are `processing_threads` and `output_dir`; the frontend uses those exact names. `get_dashboard` returns `hardware`, `catalog`, `tasks`, `installed`; the frontend state uses the same names. `TABS` uses `home`, `models`, `studio`, `settings`; the legacy `installed` tab maps to `models`.
 
 **Review Focus coverage:** First paint (Task 4 boot order + Task 8 timing), theme flash (Task 4 applyAppearance before render + Task 3 tests), broken flows (Task 5/6 preservation + Task 8 smoke), navigation traps (Task 3 nav tests + Task 4 fallback), progress rerenders (Task 6 Studio-only updates).

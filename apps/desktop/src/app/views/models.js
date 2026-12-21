@@ -62,7 +62,7 @@ function machineLine(hardware) {
 }
 
 function refreshDashboard() {
-  window.dispatchEvent(new Event("tafseel:refresh-dashboard"));
+  window.dispatchEvent(new Event("timbre:refresh-dashboard"));
 }
 
 function renderTaskGroup({ task, recommendations }) {
@@ -259,7 +259,7 @@ export function renderModels(container, appState) {
         h(
           "p",
           { class: "muted" },
-          "Tafseel runs models on this device. Choose the best fit, download it, then add the file.",
+          "Timbre runs models on this device. Choose the best fit, download it, then add the file.",
         ),
       ),
       h(
@@ -276,7 +276,7 @@ export function renderModels(container, appState) {
       h(
         "p",
         { class: "notice" },
-        "This machine is low on RAM. Tafseel will prefer the lighter models.",
+        "This machine is low on RAM. Timbre will prefer the lighter models.",
       ),
     );
   }

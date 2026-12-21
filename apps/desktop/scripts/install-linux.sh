@@ -7,11 +7,11 @@ APP_DIR="$HOME/.local/share/applications"
 ICON_ROOT="$HOME/.local/share/icons/hicolor"
 # App-local runtime directory: the transcription libraries and the binary that
 # loads them live here.
-LIB_DIR="$HOME/.local/lib/Tafseel"
+LIB_DIR="$HOME/.local/lib/Timbre"
 
 cd "$ROOT"
 
-echo "Building Tafseel (embedded frontend)…"
+echo "Building Timbre (embedded frontend)…"
 # Use the Tauri CLI: a plain `cargo build --release` keeps the dev URL and
 # leaves the webview pointing at localhost:1420.
 npm run tauri -- build --no-bundle
@@ -41,21 +41,21 @@ cp -a "${GGML_LIBS[@]}" "$LIB_DIR/"
 # The binary itself lives in the runtime directory, so the wrapper finds the
 # libraries next to it. Install through a temporary name so replacing a
 # running app cannot fail with ETXTBSY.
-install -Dm755 src-tauri/target/release/tafseel-desktop "$LIB_DIR/tafseel-desktop.bin.tmp"
-mv -f "$LIB_DIR/tafseel-desktop.bin.tmp" "$LIB_DIR/tafseel-desktop.bin"
+install -Dm755 src-tauri/target/release/timbre-desktop "$LIB_DIR/timbre-desktop.bin.tmp"
+mv -f "$LIB_DIR/timbre-desktop.bin.tmp" "$LIB_DIR/timbre-desktop.bin"
 
-cat >"$BIN_DIR/tafseel-desktop" <<'WRAPPER'
+cat >"$BIN_DIR/timbre-desktop" <<'WRAPPER'
 #!/usr/bin/env bash
-# Tafseel desktop launcher.
+# Timbre desktop launcher.
 #
 # The CrispASR transcription runtime lives in the directory below, so it is
 # only found when that directory is on LD_LIBRARY_PATH.
 set -euo pipefail
-LIB_DIR="$HOME/.local/lib/Tafseel"
+LIB_DIR="$HOME/.local/lib/Timbre"
 export LD_LIBRARY_PATH="$LIB_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-exec "$LIB_DIR/tafseel-desktop.bin" "$@"
+exec "$LIB_DIR/timbre-desktop.bin" "$@"
 WRAPPER
-chmod 755 "$BIN_DIR/tafseel-desktop"
+chmod 755 "$BIN_DIR/timbre-desktop"
 
 # Tauri's asset:// protocol uses a GStreamer plugin. A --no-bundle binary is
 # not marked as packaged, so install the plugin where the app can find it.
@@ -63,16 +63,16 @@ GST_PLUGIN=$(find "$HOME/.cache/tauri/gstreamer-1.0" -name libgsttauriasset.so 2
 if [ -n "$GST_PLUGIN" ]; then
   install -Dm755 "$GST_PLUGIN" "$LIB_DIR/gstreamer-1.0/libgsttauriasset.so"
 fi
-install -Dm644 src-tauri/icons/32x32.png "$ICON_ROOT/32x32/apps/com.tafseel.desktop.png"
-install -Dm644 src-tauri/icons/128x128.png "$ICON_ROOT/128x128/apps/com.tafseel.desktop.png"
-install -Dm644 src-tauri/icons/128x128@2x.png "$ICON_ROOT/256x256/apps/com.tafseel.desktop.png"
+install -Dm644 src-tauri/icons/32x32.png "$ICON_ROOT/32x32/apps/com.timbre.desktop.png"
+install -Dm644 src-tauri/icons/128x128.png "$ICON_ROOT/128x128/apps/com.timbre.desktop.png"
+install -Dm644 src-tauri/icons/128x128@2x.png "$ICON_ROOT/256x256/apps/com.timbre.desktop.png"
 
-sed "s|^Exec=.*|Exec=$BIN_DIR/tafseel-desktop|" \
-  packaging/com.tafseel.desktop > "$APP_DIR/com.tafseel.desktop"
+sed "s|^Exec=.*|Exec=$BIN_DIR/timbre-desktop|" \
+  packaging/com.timbre.desktop > "$APP_DIR/com.timbre.desktop"
 
 update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
 gtk-update-icon-cache -f -t "$ICON_ROOT" >/dev/null 2>&1 || true
 
-echo "Installed the launcher to $BIN_DIR/tafseel-desktop"
+echo "Installed the launcher to $BIN_DIR/timbre-desktop"
 echo "Installed the app and its runtime libraries to $LIB_DIR"
-echo "Tafseel should now appear in the app launcher with its icon."
+echo "Timbre should now appear in the app launcher with its icon."

@@ -4,9 +4,9 @@
 
 **Goal:** Add a local, Arabic-first transcription tool using Cohere Transcribe 2 Nano, remove the English-only Whisper models, and expose transcription in the desktop app with timestamps and subtitle export.
 
-**Architecture:** A new standalone `tafseel-asr` crate wraps CrispASR (`crispasr`) over the Cohere 2 GGUF model. The Tauri backend decodes any input with FFmpeg to 16 kHz mono float WAV, runs transcription on a blocking worker, and returns serializable segments. A new Transcribe view renders segments, copies text, and exports TXT/SRT/VTT.
+**Architecture:** A new standalone `timbre-asr` crate wraps CrispASR (`crispasr`) over the Cohere 2 GGUF model. The Tauri backend decodes any input with FFmpeg to 16 kHz mono float WAV, runs transcription on a blocking worker, and returns serializable segments. A new Transcribe view renders segments, copies text, and exports TXT/SRT/VTT.
 
-**Tech Stack:** Rust, `crispasr` (CrispASR/ggml), Tauri v2, vanilla Vite frontend, `tafseel-engine` WAV helpers.
+**Tech Stack:** Rust, `crispasr` (CrispASR/ggml), Tauri v2, vanilla Vite frontend, `timbre-engine` WAV helpers.
 
 **Spec:** `docs/superpowers/specs/2026-12-09-arabic-music-models-design.md`
 
@@ -34,13 +34,13 @@
 ### Task 1: Validate and add the ASR runtime
 
 **Files:**
-- Create: `crates/tafseel-asr/Cargo.toml`
-- Create: `crates/tafseel-asr/src/lib.rs`
+- Create: `crates/timbre-asr/Cargo.toml`
+- Create: `crates/timbre-asr/src/lib.rs`
 - Modify: `apps/desktop/src-tauri/Cargo.toml`
 
 **Interfaces:**
-- Produces: `tafseel_asr::TranscribeModel`, `tafseel_asr::TranscribeOptions`, `tafseel_asr::Transcript`, `tafseel_asr::TranscriptSegment`.
-- Consumes: `crispasr::Session`, `tafseel_engine::Audio`.
+- Produces: `timbre_asr::TranscribeModel`, `timbre_asr::TranscribeOptions`, `timbre_asr::Transcript`, `timbre_asr::TranscriptSegment`.
+- Consumes: `crispasr::Session`, `timbre_engine::Audio`.
 
 - [ ] **Step 1: Build a throwaway CrispASR spike**
 
@@ -56,18 +56,18 @@ Expected: model opens, backend reports `cohere_v2`, and Arabic text is returned.
 
 - [ ] **Step 2: Create the crate manifest**
 
-`crates/tafseel-asr/Cargo.toml`:
+`crates/timbre-asr/Cargo.toml`:
 
 ```toml
 [package]
-name = "tafseel-asr"
+name = "timbre-asr"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
 [dependencies]
 anyhow = "1"
-tafseel-engine = { path = "../tafseel-engine" }
+timbre-engine = { path = "../timbre-engine" }
 crispasr = { git = "https://github.com/CrispStrobe/CrispASR", tag = "v0.8.59" }
 ```
 
@@ -76,7 +76,7 @@ crispasr = { git = "https://github.com/CrispStrobe/CrispASR", tag = "v0.8.59" }
 Add to `apps/desktop/src-tauri/Cargo.toml`:
 
 ```toml
-tafseel-asr = { path = "../../../crates/tafseel-asr" }
+timbre-asr = { path = "../../../crates/timbre-asr" }
 ```
 
 - [ ] **Step 4: Verify the crate builds**
@@ -87,7 +87,7 @@ Expected: `Finished` with no errors. The first build compiles the CrispASR nativ
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/tafseel-asr apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
+git add crates/timbre-asr apps/desktop/src-tauri/Cargo.toml apps/desktop/src-tauri/Cargo.lock
 git commit -m "build: add CrispASR transcription runtime"
 ```
 
@@ -96,10 +96,10 @@ git commit -m "build: add CrispASR transcription runtime"
 ### Task 2: Catalog Cohere models and remove Whisper
 
 **Files:**
-- Modify: `crates/tafseel-core/src/catalog.rs`
+- Modify: `crates/timbre-core/src/catalog.rs`
 - Modify: `assets/catalog/models.json`
 - Modify: `apps/android/app/src/main/assets/catalog/models.json`
-- Modify: `crates/tafseel-core/src/recommend.rs`
+- Modify: `crates/timbre-core/src/recommend.rs`
 - Test: inline tests in `catalog.rs` and `recommend.rs`
 
 **Interfaces:**
@@ -127,7 +127,7 @@ fn catalog_contains_arabic_cohere_models() {
 
 - [ ] **Step 2: Run it to verify it fails**
 
-Run: `mise exec -- cargo test -p tafseel-core catalog_contains_arabic_cohere_models -v`
+Run: `mise exec -- cargo test -p timbre-core catalog_contains_arabic_cohere_models -v`
 Expected: FAIL because the models and `Engine::Cohere` do not exist.
 
 - [ ] **Step 3: Add `Engine::Cohere`**
@@ -171,13 +171,13 @@ Replace Whisper recommendation assertions with Cohere Nano on 8 GB and Cohere 2B
 
 - [ ] **Step 6: Run the core suite**
 
-Run: `mise exec -- cargo test -p tafseel-core -v`
+Run: `mise exec -- cargo test -p timbre-core -v`
 Expected: all tests pass.
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add crates/tafseel-core/src/catalog.rs crates/tafseel-core/src/recommend.rs assets/catalog/models.json apps/android/app/src/main/assets/catalog/models.json
+git add crates/timbre-core/src/catalog.rs crates/timbre-core/src/recommend.rs assets/catalog/models.json apps/android/app/src/main/assets/catalog/models.json
 git commit -m "feat: replace English Whisper models with Arabic Cohere"
 ```
 
@@ -186,7 +186,7 @@ git commit -m "feat: replace English Whisper models with Arabic Cohere"
 ### Task 3: Add mono conversion for ASR input
 
 **Files:**
-- Modify: `crates/tafseel-engine/src/wav.rs`
+- Modify: `crates/timbre-engine/src/wav.rs`
 - Test: inline test in `wav.rs`
 
 - [ ] **Step 1: Write the failing mono test**
@@ -201,7 +201,7 @@ fn mono_averages_stereo_channels() {
 }
 ```
 
-Run: `mise exec -- cargo test -p tafseel-engine mono_averages_stereo_channels -v`
+Run: `mise exec -- cargo test -p timbre-engine mono_averages_stereo_channels -v`
 Expected: FAIL because `Audio::mono` does not exist.
 
 - [ ] **Step 2: Implement `Audio::mono`**
@@ -210,13 +210,13 @@ Average all channels sample-by-sample; keep the sample rate. Reject audio with n
 
 - [ ] **Step 3: Run the engine tests**
 
-Run: `mise exec -- cargo test -p tafseel-engine -v`
+Run: `mise exec -- cargo test -p timbre-engine -v`
 Expected: all tests pass.
 
 - [ ] **Step 4: Commit**
 
 ```bash
-git add crates/tafseel-engine/src/wav.rs
+git add crates/timbre-engine/src/wav.rs
 git commit -m "feat: add mono conversion for speech input"
 ```
 
@@ -225,7 +225,7 @@ git commit -m "feat: add mono conversion for speech input"
 ### Task 4: Implement the transcription wrapper
 
 **Files:**
-- Create/Modify: `crates/tafseel-asr/src/lib.rs`
+- Create/Modify: `crates/timbre-asr/src/lib.rs`
 - Test: inline tests in `lib.rs`
 
 **Interfaces:**
@@ -286,7 +286,7 @@ fn builds_vtt_timestamp() {
 
 - [ ] **Step 2: Run to verify failure**
 
-Run: `cd crates/tafseel-asr && mise x rust@stable -- cargo test -v`
+Run: `cd crates/timbre-asr && mise x rust@stable -- cargo test -v`
 Expected: compile failure because the types do not exist.
 
 - [ ] **Step 3: Implement the wrapper**
@@ -301,13 +301,13 @@ Expected: compile failure because the types do not exist.
 
 - [ ] **Step 4: Run the crate tests**
 
-Run: `cd crates/tafseel-asr && mise x rust@stable -- cargo test -v`
+Run: `cd crates/timbre-asr && mise x rust@stable -- cargo test -v`
 Expected: all tests pass.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add crates/tafseel-asr/src/lib.rs
+git add crates/timbre-asr/src/lib.rs
 git commit -m "feat: wrap Cohere transcription and subtitle export"
 ```
 
@@ -322,7 +322,7 @@ git commit -m "feat: wrap Cohere transcription and subtitle export"
 **Interfaces:**
 - Produces commands `transcribe_audio` and `export_transcript`.
 - Produces event `transcription-progress` with `{ fraction: f32, stage: String }`.
-- Returns `Transcript` serialized by `tafseel-asr`.
+- Returns `Transcript` serialized by `timbre-asr`.
 
 - [ ] **Step 1: Write the failing command signature**
 
@@ -335,7 +335,7 @@ async fn transcribe_audio(
     model_path: String,
     input_path: String,
     language: Option<String>,
-) -> Result<tafseel_asr::Transcript, String> { todo!() }
+) -> Result<timbre_asr::Transcript, String> { todo!() }
 
 #[tauri::command]
 fn export_transcript(path: String, contents: String) -> Result<(), String> { todo!() }
@@ -347,7 +347,7 @@ Expected: compiles with `todo!()` placeholders and the handlers registered.
 - [ ] **Step 2: Implement `transcribe_audio`**
 
 - `spawn_blocking`.
-- Load `TafseelSettings`.
+- Load `TimbreSettings`.
 - Decode with `decode_to_wav(&input_path, &temporary, 16_000)`.
 - Read WAV, `mono()`, delete temp.
 - Emit `transcription-progress` `0.05` stage `Loading model`.
@@ -470,7 +470,7 @@ git commit -m "feat: add Transcribe view with subtitle export"
 - [ ] **Step 2: Import the real model and run the installed app**
 
 ```bash
-mise exec -- cargo run -p tafseel-cli -- models import \
+mise exec -- cargo run -p timbre-cli -- models import \
   --model cohere-transcribe-2-nano-q8 \
   /tmp/opencode/models/cohere-transcribe-2-nano-q8_0.gguf
 cd apps/desktop && ./scripts/install-linux.sh
@@ -490,7 +490,7 @@ Use `/home/moaaz/Downloads/run-1796838318111549871/vocals.wav` (Arabic song voca
 ```bash
 mise exec -- cargo fmt --check
 mise exec -- cargo clippy --workspace --all-targets -- -D warnings
-mise exec -- cargo test -p tafseel-core -p tafseel-engine
+mise exec -- cargo test -p timbre-core -p timbre-engine
 cd apps/desktop && npm test && npm run build
 cd apps/desktop/src-tauri && mise exec -- cargo clippy -- -D warnings
 ```

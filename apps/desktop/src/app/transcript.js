@@ -2,7 +2,7 @@
 //
 // Nothing here touches the DOM or Tauri, so the helpers stay testable and the
 // view can stay small. The cue timestamps mirror the Rust wrapper in
-// `crates/tafseel-asr`, so an exported subtitle file is byte-identical to the
+// `crates/timbre-asr`, so an exported subtitle file is byte-identical to the
 // one the backend would have written.
 
 const LANGUAGE_LABELS = {

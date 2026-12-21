@@ -53,7 +53,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         downloadedPath = null;
         phase = "available";
         update();
-        if (manual) toast(`Tafseel ${result.latest} is available.`, "info");
+        if (manual) toast(`Timbre ${result.latest} is available.`, "info");
       } else if (result.update_available) {
         pending = result;
         downloadedPath = null;
@@ -61,7 +61,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         update();
         if (manual) {
           toast(
-            `Tafseel ${result.latest} is available, but there is no build for this platform.`,
+            `Timbre ${result.latest} is available, but there is no build for this platform.`,
             "info",
           );
         }
@@ -70,7 +70,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         downloadedPath = null;
         phase = "idle";
         update();
-        if (manual) toast(`Tafseel ${result.current} is up to date.`, "success");
+        if (manual) toast(`Timbre ${result.current} is up to date.`, "success");
       }
     } catch (error) {
       if (manual) toast(String(error), "error");

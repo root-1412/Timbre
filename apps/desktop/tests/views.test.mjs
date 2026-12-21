@@ -479,7 +479,7 @@ test("Settings loads the app version from the backend and states the privacy bou
     assert.equal(version.textContent, "9.8.7");
     assert.equal(
       nodeText(findByClass(root, "about-note")),
-      "Tafseel does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
+      "Timbre does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
     );
 
     window.__TAURI_INTERNALS__.invoke = async () => {

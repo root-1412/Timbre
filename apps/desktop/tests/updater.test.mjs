@@ -14,14 +14,14 @@ test("updater downloads an available update and installs it on the next click", 
         update_available: true,
         notes: "Fixes",
         asset: {
-          url: "https://example.test/Tafseel-0.2.0.AppImage",
+          url: "https://example.test/Timbre-0.2.0.AppImage",
           sha256: "a".repeat(64),
           size_bytes: 10,
         },
       };
     }
     if (command === "download_update") {
-      return { version: "0.2.0", path: "/tmp/Tafseel-0.2.0.AppImage" };
+      return { version: "0.2.0", path: "/tmp/Timbre-0.2.0.AppImage" };
     }
     if (command === "install_update") {
       return { restart_required: true, message: "Installed." };
@@ -51,9 +51,9 @@ test("updater downloads an available update and installs it on the next click", 
   );
   assert.deepEqual(calls[2][1], {
     version: "0.2.0",
-    path: "/tmp/Tafseel-0.2.0.AppImage",
+    path: "/tmp/Timbre-0.2.0.AppImage",
     asset: {
-      url: "https://example.test/Tafseel-0.2.0.AppImage",
+      url: "https://example.test/Timbre-0.2.0.AppImage",
       sha256: "a".repeat(64),
       size_bytes: 10,
     },
@@ -73,7 +73,7 @@ test("updater refuses to restart while a job is running", async () => {
         latest: "0.2.0",
         update_available: true,
         notes: "",
-        asset: { url: "https://example.test/Tafseel.AppImage", sha256: "a".repeat(64) },
+        asset: { url: "https://example.test/Timbre.AppImage", sha256: "a".repeat(64) },
       };
     }
     if (command === "download_update") return { version: "0.2.0", path: "/tmp/update" };
@@ -118,7 +118,7 @@ test("updater can retry a failed download", async () => {
         latest: "0.2.0",
         update_available: true,
         notes: "",
-        asset: { url: "https://example.test/Tafseel.AppImage", sha256: "a".repeat(64) },
+        asset: { url: "https://example.test/Timbre.AppImage", sha256: "a".repeat(64) },
       };
     }
     if (command === "download_update") {

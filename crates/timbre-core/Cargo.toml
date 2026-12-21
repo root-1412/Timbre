@@ -1,0 +1,24 @@
+[package]
+name = "timbre-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Timbre core: hardware probe, model catalog, recommendations, model store and updates."
+
+[dependencies]
+dirs.workspace = true
+ed25519-dalek.workspace = true
+fs2.workspace = true
+hex.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

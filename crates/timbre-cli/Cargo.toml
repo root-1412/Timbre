@@ -1,0 +1,15 @@
+[package]
+name = "timbre-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Timbre core command line: doctor, models, catalog and update checks."
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+timbre-core = { path = "../timbre-core" }
+timbre-engine = { path = "../timbre-engine" }

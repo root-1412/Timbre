@@ -9,14 +9,14 @@ import { applyAppearance, state } from "./app/state.js";
 function exposeDebug() {
   try {
     if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
-    window.__tafseel = {
+    window.__timbre = {
       state,
       marks: performance.getEntriesByType("mark"),
     };
     const marks = Object.fromEntries(
       performance.getEntriesByType("mark").map((mark) => [mark.name, mark.startTime]),
     );
-    console.debug("Tafseel timings", marks);
+    console.debug("Timbre timings", marks);
   } catch {
     // Debug helpers are optional.
   }
@@ -113,18 +113,18 @@ async function boot() {
   exposeDebug();
 }
 
-window.addEventListener("tafseel:retry-dashboard", async () => {
+window.addEventListener("timbre:retry-dashboard", async () => {
   state.error = null;
   await ensureDashboard({ force: true });
   if (!state.error) toast("Dashboard refreshed.");
   exposeDebug();
 });
 
-window.addEventListener("tafseel:dashboard-needed", () => {
+window.addEventListener("timbre:dashboard-needed", () => {
   void ensureDashboard();
 });
 
-window.addEventListener("tafseel:refresh-dashboard", () => {
+window.addEventListener("timbre:refresh-dashboard", () => {
   void ensureDashboard({ force: true });
 });
 

@@ -122,7 +122,7 @@ the catalog estimate rather than a measured benchmark.
 4. Test the model with the matching engine on Windows/Linux/Android.
 5. Add the entry with realistic `min_ram_mb`, `recommended_ram_mb` and
    `estimated_rtf`.
-6. Bump `updated_at`; run `cargo test -p tafseel-core` (the bundled catalog is
+6. Bump `updated_at`; run `cargo test -p timbre-core` (the bundled catalog is
    parsed by a test).
 7. If the catalog is served remotely, publish the new JSON alongside the app
    release.
@@ -130,8 +130,8 @@ the catalog estimate rather than a measured benchmark.
 ## Verification
 
 ```bash
-mise exec -- cargo run -p tafseel-cli -- models show bandit-v2-int8
-mise exec -- cargo run -p tafseel-cli -- models verify ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
+mise exec -- cargo run -p timbre-cli -- models show bandit-v2-int8
+mise exec -- cargo run -p timbre-cli -- models verify ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
 ```
 
 The app never runs a model from the download folder. It verifies the hash, copies

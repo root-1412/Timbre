@@ -35,7 +35,7 @@ sdkmanager \
   "system-images;android-35;google_apis;x86_64"
 
 echo no | avdmanager create avd \
-  -n tafseel \
+  -n timbre \
   -k "system-images;android-35;google_apis;x86_64" \
   -d pixel_6
 ```
@@ -56,16 +56,16 @@ apps/android/app/build/outputs/apk/debug/app-debug.apk
 ## Run on the emulator
 
 ```bash
-emulator -avd tafseel -gpu swiftshader_indirect -no-snapshot &
+emulator -avd timbre -gpu swiftshader_indirect -no-snapshot &
 adb wait-for-device
 adb install -r apps/android/app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.tafseel.app/.MainActivity
+adb shell am start -n com.timbre.app/.MainActivity
 ```
 
 For a headless test environment, add `-no-window`; screenshots come from:
 
 ```bash
-adb exec-out screencap -p > /tmp/tafseel.png
+adb exec-out screencap -p > /tmp/timbre.png
 ```
 
 ## Permissions
@@ -87,7 +87,7 @@ adb exec-out screencap -p > /tmp/tafseel.png
 
 ## Next
 
-- Wire the Rust separation engine through a JNI bridge (`tafseel-engine`).
+- Wire the Rust separation engine through a JNI bridge (`timbre-engine`).
 - Foreground service + progress notification for long separations.
 - Audio playback and the Stem Mixer.
 - In-app APK update flow.

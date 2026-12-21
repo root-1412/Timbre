@@ -1,7 +1,7 @@
 // Local project shelf backed by localStorage. Projects are plain data so a
 // saved mixer/editor session can be re-opened by re-decoding its source paths.
 
-export const PROJECTS_KEY = "tafseel.projects";
+export const PROJECTS_KEY = "timbre.projects";
 export const PROJECT_KINDS = ["mixer", "editor", "clean", "music"];
 
 const KIND_LABEL = {

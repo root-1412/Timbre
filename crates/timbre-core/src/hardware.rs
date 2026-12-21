@@ -1,0 +1,288 @@
+//! Local hardware detection used to recommend a model that fits the device.
+//!
+//! Everything here happens on the user's machine. No hardware information is
+//! uploaded anywhere.
+
+use serde::{Deserialize, Serialize};
+use sysinfo::System;
+
+/// CPU instruction sets that matter for ONNX Runtime performance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CpuFeatures {
+    pub avx2: bool,
+    pub avx512f: bool,
+    pub fma: bool,
+    pub neon: bool,
+}
+
+impl CpuFeatures {
+    /// Detect the feature set of the running CPU.
+    pub fn detect() -> Self {
+        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        {
+            CpuFeatures {
+                avx2: std::arch::is_x86_feature_detected!("avx2"),
+                avx512f: std::arch::is_x86_feature_detected!("avx512f"),
+                fma: std::arch::is_x86_feature_detected!("fma"),
+                neon: false,
+            }
+        }
+
+        #[cfg(target_arch = "aarch64")]
+        {
+            CpuFeatures {
+                avx2: false,
+                avx512f: false,
+                fma: false,
+                neon: true,
+            }
+        }
+
+        #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
+        {
+            CpuFeatures::default()
+        }
+    }
+
+    /// Human readable summary, e.g. `avx2, fma`.
+    pub fn summary(&self) -> String {
+        let mut parts = Vec::new();
+        if self.avx2 {
+            parts.push("avx2");
+        }
+        if self.avx512f {
+            parts.push("avx512f");
+        }
+        if self.fma {
+            parts.push("fma");
+        }
+        if self.neon {
+            parts.push("neon");
+        }
+        if parts.is_empty() {
+            "baseline".to_string()
+        } else {
+            parts.join(", ")
+        }
+    }
+}
+
+/// A snapshot of the device Timbre is running on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HardwareProfile {
+    pub os: String,
+    pub arch: String,
+    pub cpu_brand: String,
+    pub physical_cores: usize,
+    pub logical_cores: usize,
+    pub total_ram_mb: u64,
+    pub available_ram_mb: u64,
+    pub free_disk_mb: u64,
+    pub is_low_ram_device: bool,
+    pub cpu_features: CpuFeatures,
+}
+
+impl HardwareProfile {
+    /// Probe the current machine.
+    ///
+    /// On Android the shell should build the profile from the Kotlin values and
+    /// call [`HardwareProfile::new`] instead, because Android hides some of the
+    /// information from `/proc`.
+    pub fn detect() -> Self {
+        let mut system = System::new();
+        system.refresh_memory();
+        system.refresh_cpu_all();
+
+        let total_ram_mb = system.total_memory() / (1024 * 1024);
+        let available_ram_mb = system.available_memory() / (1024 * 1024);
+        let logical_cores = system.cpus().len();
+        let physical_cores = System::physical_core_count().unwrap_or(logical_cores);
+        let cpu_brand = system
+            .cpus()
+            .first()
+            .map(|cpu| cpu.brand().trim().to_string())
+            .unwrap_or_else(|| "unknown CPU".to_string());
+
+        let free_disk_mb = free_disk_mb();
+
+        HardwareProfile::new(
+            current_os(),
+            current_arch(),
+            cpu_brand,
+            physical_cores,
+            logical_cores,
+            total_ram_mb,
+            available_ram_mb,
+            free_disk_mb,
+            CpuFeatures::detect(),
+        )
+    }
+
+    /// Build a profile from values supplied by a platform shell.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        os: impl Into<String>,
+        arch: impl Into<String>,
+        cpu_brand: impl Into<String>,
+        physical_cores: usize,
+        logical_cores: usize,
+        total_ram_mb: u64,
+        available_ram_mb: u64,
+        free_disk_mb: u64,
+        cpu_features: CpuFeatures,
+    ) -> Self {
+        HardwareProfile {
+            os: os.into(),
+            arch: arch.into(),
+            cpu_brand: cpu_brand.into(),
+            physical_cores: physical_cores.max(1),
+            logical_cores: logical_cores.max(1),
+            total_ram_mb,
+            available_ram_mb,
+            free_disk_mb,
+            is_low_ram_device: total_ram_mb < 4096,
+            cpu_features,
+        }
+    }
+
+    /// The key used by the model catalog, e.g. `linux-x86_64` or `android-arm64`.
+    pub fn platform_key(&self) -> String {
+        format!("{}-{}", normalize_os(&self.os), normalize_arch(&self.arch))
+    }
+
+    /// One-line human summary.
+    pub fn summary(&self) -> String {
+        format!(
+            "{} {}, {} physical / {} logical cores, {} MB RAM ({} MB free), {} MB disk free, {}",
+            self.os,
+            self.arch,
+            self.physical_cores,
+            self.logical_cores,
+            self.total_ram_mb,
+            self.available_ram_mb,
+            self.free_disk_mb,
+            self.cpu_features.summary()
+        )
+    }
+}
+
+/// The platform key used by the model catalog for the running process.
+///
+/// This does not probe memory, CPU or disks, so update checks can use it
+/// without paying for a full hardware scan.
+pub fn current_platform_key() -> String {
+    format!(
+        "{}-{}",
+        normalize_os(current_os()),
+        normalize_arch(current_arch())
+    )
+}
+
+fn free_disk_mb() -> u64 {
+    let data_dir = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
+    let app_dir = data_dir.join("Timbre");
+    let probe = if app_dir.exists() {
+        app_dir.as_path()
+    } else {
+        data_dir.as_path()
+    };
+    fs2::available_space(probe).unwrap_or(0) / (1024 * 1024)
+}
+
+fn current_os() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+fn current_arch() -> &'static str {
+    if cfg!(target_arch = "x86_64") {
+        "x86_64"
+    } else if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else if cfg!(target_arch = "x86") {
+        "x86"
+    } else if cfg!(target_arch = "arm") {
+        "arm"
+    } else {
+        "unknown"
+    }
+}
+
+fn normalize_os(os: &str) -> String {
+    match os.to_ascii_lowercase().as_str() {
+        "win" | "win32" | "windows" => "windows".to_string(),
+        "darwin" | "mac" | "macos" => "macos".to_string(),
+        "android" => "android".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn normalize_arch(arch: &str) -> String {
+    match arch.to_ascii_lowercase().as_str() {
+        "x64" | "x86_64" | "amd64" => "x86_64".to_string(),
+        "arm64" | "aarch64" => "arm64".to_string(),
+        "x86" | "i386" | "i686" => "x86".to_string(),
+        "arm" | "armv7" | "armv7l" => "arm".to_string(),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_returns_sane_values() {
+        let hw = HardwareProfile::detect();
+        assert!(hw.total_ram_mb > 0, "total RAM should be positive");
+        assert!(hw.logical_cores >= 1);
+        assert!(!hw.platform_key().is_empty());
+    }
+
+    #[test]
+    fn current_platform_key_matches_profile_key() {
+        let hw = HardwareProfile::new(
+            current_os(),
+            current_arch(),
+            "test",
+            1,
+            1,
+            1024,
+            512,
+            1024,
+            CpuFeatures::default(),
+        );
+        assert_eq!(hw.platform_key(), current_platform_key());
+    }
+
+    #[test]
+    fn platform_normalisation() {
+        assert_eq!(normalize_os("Windows"), "windows");
+        assert_eq!(normalize_os("android"), "android");
+        assert_eq!(normalize_arch("amd64"), "x86_64");
+        assert_eq!(normalize_arch("aarch64"), "arm64");
+    }
+
+    #[test]
+    fn low_ram_flag() {
+        let hw = HardwareProfile::new(
+            "linux",
+            "x86_64",
+            "test",
+            2,
+            4,
+            2048,
+            1024,
+            10_000,
+            CpuFeatures::default(),
+        );
+        assert!(hw.is_low_ram_device);
+    }
+}

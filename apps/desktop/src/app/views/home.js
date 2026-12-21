@@ -53,7 +53,7 @@ export function render(container, appState = {}) {
         "div",
         { class: "home-center" },
         mark(),
-        h("h1", { class: "home-title" }, "Tafseel"),
+        h("h1", { class: "home-title" }, "Timbre"),
         h("p", { class: "home-subtitle" }, "Your local audio workspace"),
       ),
       errorNotice,

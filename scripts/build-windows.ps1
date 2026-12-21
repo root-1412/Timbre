@@ -1,15 +1,15 @@
-# Build Tafseel Desktop on Windows.
+# Build Timbre Desktop on Windows.
 #
 # Run from the repository root in PowerShell:
 #   .\scripts\build-windows.ps1
 #
 # Requirements: Rust stable, Node.js 20+, Visual Studio C++ Build Tools,
-# WebView2 runtime, and FFmpeg/FFprobe (on PATH, or TAFSEEL_FFMPEG /
-# TAFSEEL_FFPROBE set to the executables).
+# WebView2 runtime, and FFmpeg/FFprobe (on PATH, or TIMBRE_FFMPEG /
+# TIMBRE_FFPROBE set to the executables).
 
 $ErrorActionPreference = "Stop"
 
-Write-Host "== Tafseel Windows build ==" -ForegroundColor Cyan
+Write-Host "== Timbre Windows build ==" -ForegroundColor Cyan
 rustc --version
 node --version
 npm --version
@@ -38,11 +38,11 @@ if ($LASTEXITCODE -ne 0 -or -not (Get-Command cl.exe -ErrorAction SilentlyContin
     throw "Failed to initialize the MSVC developer environment from $vcvars."
 }
 
-$ffmpeg = if ($env:TAFSEEL_FFMPEG) { $env:TAFSEEL_FFMPEG } else { "ffmpeg" }
-$ffprobe = if ($env:TAFSEEL_FFPROBE) { $env:TAFSEEL_FFPROBE } else { "ffprobe" }
+$ffmpeg = if ($env:TIMBRE_FFMPEG) { $env:TIMBRE_FFMPEG } else { "ffmpeg" }
+$ffprobe = if ($env:TIMBRE_FFPROBE) { $env:TIMBRE_FFPROBE } else { "ffprobe" }
 foreach ($tool in @($ffmpeg, $ffprobe)) {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        throw "Missing $tool. Install FFmpeg and add ffmpeg/ffprobe to PATH, or set TAFSEEL_FFMPEG and TAFSEEL_FFPROBE."
+        throw "Missing $tool. Install FFmpeg and add ffmpeg/ffprobe to PATH, or set TIMBRE_FFMPEG and TIMBRE_FFPROBE."
     }
 }
 
@@ -54,12 +54,12 @@ try {
     npm run tauri -- build --bundles nsis
     Write-Host ""
     Write-Host "Built:" -ForegroundColor Green
-    Write-Host "  apps\desktop\src-tauri\target\release\tafseel-desktop.exe"
-    Write-Host "  apps\desktop\src-tauri\target\release\bundle\nsis\Tafseel_<version>_x64-setup.exe"
+    Write-Host "  apps\desktop\src-tauri\target\release\timbre-desktop.exe"
+    Write-Host "  apps\desktop\src-tauri\target\release\bundle\nsis\Timbre_<version>_x64-setup.exe"
 } finally {
     Pop-Location
 }
 
 Write-Host ""
 Write-Host "Optional CLI build:" -ForegroundColor Cyan
-cargo build --release -p tafseel-cli
+cargo build --release -p timbre-cli

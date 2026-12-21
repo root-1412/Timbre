@@ -1235,60 +1235,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tafseel-cli"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "clap",
- "serde_json",
- "tafseel-core",
- "tafseel-engine",
-]
-
-[[package]]
-name = "tafseel-core"
-version = "0.1.1"
-dependencies = [
- "dirs",
- "ed25519-dalek",
- "fs2",
- "hex",
- "semver",
- "serde",
- "serde_json",
- "sha2",
- "sysinfo",
- "tempfile",
- "thiserror",
- "ureq 2.12.1",
-]
-
-[[package]]
-name = "tafseel-engine"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "hound",
- "ort",
- "rustfft",
- "tempfile",
-]
-
-[[package]]
-name = "tafseel-release"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "clap",
- "ed25519-dalek",
- "hex",
- "semver",
- "serde_json",
- "tafseel-core",
- "tempfile",
-]
-
-[[package]]
 name = "tar"
 version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1330,6 +1276,60 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "timbre-cli"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde_json",
+ "timbre-core",
+ "timbre-engine",
+]
+
+[[package]]
+name = "timbre-core"
+version = "0.1.1"
+dependencies = [
+ "dirs",
+ "ed25519-dalek",
+ "fs2",
+ "hex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sysinfo",
+ "tempfile",
+ "thiserror",
+ "ureq 2.12.1",
+]
+
+[[package]]
+name = "timbre-engine"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "hound",
+ "ort",
+ "rustfft",
+ "tempfile",
+]
+
+[[package]]
+name = "timbre-release"
+version = "0.1.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "ed25519-dalek",
+ "hex",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "timbre-core",
 ]
 
 [[package]]

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TafseelAndroid"
+rootProject.name = "TimbreAndroid"
 include(":app")

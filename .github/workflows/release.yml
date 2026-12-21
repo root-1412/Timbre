@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           tag="${{ inputs.tag || github.ref_name }}"
-          cargo run --quiet -p tafseel-release -- check-version --tag "$tag" --root .
+          cargo run --quiet -p timbre-release -- check-version --tag "$tag" --root .
           version="${tag#v}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -46,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       APPIMAGE_EXTRACT_AND_RUN: "1"
-      TAFSEEL_UPDATE_PUBLIC_KEY: ${{ vars.TAFSEEL_UPDATE_PUBLIC_KEY }}
+      TIMBRE_UPDATE_PUBLIC_KEY: ${{ vars.TIMBRE_UPDATE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,8 +89,8 @@ jobs:
         run: |
           assets="$RUNNER_TEMP/linux-assets"
           mkdir -p "$assets"
-          cp "apps/desktop/src-tauri/target/release/bundle/appimage/Tafseel_${VERSION}_amd64.AppImage" "$assets/"
-          cp "apps/desktop/src-tauri/target/release/bundle/deb/Tafseel_${VERSION}_amd64.deb" "$assets/"
+          cp "apps/desktop/src-tauri/target/release/bundle/appimage/Timbre_${VERSION}_amd64.AppImage" "$assets/"
+          cp "apps/desktop/src-tauri/target/release/bundle/deb/Timbre_${VERSION}_amd64.deb" "$assets/"
       - uses: actions/upload-artifact@v4
         with:
           name: linux-release
@@ -103,7 +103,7 @@ jobs:
     needs: validate
     runs-on: windows-latest
     env:
-      TAFSEEL_UPDATE_PUBLIC_KEY: ${{ vars.TAFSEEL_UPDATE_PUBLIC_KEY }}
+      TIMBRE_UPDATE_PUBLIC_KEY: ${{ vars.TIMBRE_UPDATE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -132,17 +132,17 @@ jobs:
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          $installer = "apps\desktop\src-tauri\target\release\bundle\nsis\Tafseel_${env:VERSION}_x64-setup.exe"
+          $installer = "apps\desktop\src-tauri\target\release\bundle\nsis\Timbre_${env:VERSION}_x64-setup.exe"
           if (-not (Test-Path $installer)) { throw "Missing NSIS installer: $installer" }
-          $installDir = Join-Path $env:RUNNER_TEMP "tafseel-install"
+          $installDir = Join-Path $env:RUNNER_TEMP "timbre-install"
           $process = Start-Process -FilePath $installer -ArgumentList "/S", "/D=$installDir" -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "Silent install failed with exit code $($process.ExitCode)" }
-          foreach ($file in @("tafseel-desktop.exe", "crispasr.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "DirectML.dll", "vcomp140.dll")) {
+          foreach ($file in @("timbre-desktop.exe", "crispasr.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "DirectML.dll", "vcomp140.dll")) {
             if (-not (Test-Path (Join-Path $installDir $file))) { throw "Installed app is missing $file" }
           }
           $assets = Join-Path $env:RUNNER_TEMP "windows-assets"
           New-Item -ItemType Directory -Force -Path $assets | Out-Null
-          Copy-Item $installer (Join-Path $assets "Tafseel_${env:VERSION}_x64-setup.exe")
+          Copy-Item $installer (Join-Path $assets "Timbre_${env:VERSION}_x64-setup.exe")
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
@@ -174,15 +174,15 @@ jobs:
         env:
           TAG: ${{ needs.validate.outputs.tag }}
           VERSION: ${{ needs.validate.outputs.version }}
-          TAFSEEL_UPDATE_SIGNING_KEY: ${{ secrets.TAFSEEL_UPDATE_SIGNING_KEY }}
+          TIMBRE_UPDATE_SIGNING_KEY: ${{ secrets.TIMBRE_UPDATE_SIGNING_KEY }}
         run: |
-          cargo run --quiet -p tafseel-release -- manifest \
+          cargo run --quiet -p timbre-release -- manifest \
             --version "$VERSION" \
             --tag "$TAG" \
             --repository "${{ github.repository }}" \
-            --notes "Tafseel ${VERSION}" \
-            --asset "linux-x86_64=release-assets/linux/Tafseel_${VERSION}_amd64.AppImage" \
-            --asset "windows-x86_64=release-assets/windows/Tafseel_${VERSION}_x64-setup.exe" \
+            --notes "Timbre ${VERSION}" \
+            --asset "linux-x86_64=release-assets/linux/Timbre_${VERSION}_amd64.AppImage" \
+            --asset "windows-x86_64=release-assets/windows/Timbre_${VERSION}_x64-setup.exe" \
             --output release-assets/latest.json
       - name: Publish release
         shell: bash
@@ -199,15 +199,15 @@ jobs:
             gh release create "$TAG" \
               --repo "$REPOSITORY" \
               --draft \
-              --title "Tafseel $VERSION" \
+              --title "Timbre $VERSION" \
               --generate-notes \
               --verify-tag
           fi
           # Upload the installers first so latest.json never points at a missing asset.
           gh release upload "$TAG" \
-            "release-assets/linux/Tafseel_${VERSION}_amd64.AppImage" \
-            "release-assets/linux/Tafseel_${VERSION}_amd64.deb" \
-            "release-assets/windows/Tafseel_${VERSION}_x64-setup.exe" \
+            "release-assets/linux/Timbre_${VERSION}_amd64.AppImage" \
+            "release-assets/linux/Timbre_${VERSION}_amd64.deb" \
+            "release-assets/windows/Timbre_${VERSION}_x64-setup.exe" \
             --repo "$REPOSITORY" \
             --clobber
           # Upload the signed manifest only after every installer is in place.

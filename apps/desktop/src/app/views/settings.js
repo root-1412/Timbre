@@ -152,7 +152,7 @@ function build() {
       h(
         "p",
         { class: "about-note muted tiny" },
-        "Tafseel does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
+        "Timbre does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
       ),
       h(
         "details",

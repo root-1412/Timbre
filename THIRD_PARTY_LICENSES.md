@@ -1,6 +1,6 @@
 # Third-party licenses
 
-Tafseel's own code is MIT. Models are **not bundled**; the app links to the
+Timbre's own code is MIT. Models are **not bundled**; the app links to the
 official download page and the user installs the file. Each catalog entry shows
 its license before installation.
 
@@ -27,7 +27,7 @@ its license before installation.
 | audio.cpp | Apache-2.0 |
 | DeepFilterNet `libDF` | MIT/Apache-2.0 |
 
-FFmpeg is invoked as a separate executable. It is not linked into Tafseel, so
+FFmpeg is invoked as a separate executable. It is not linked into Timbre, so
 the app remains MIT while FFmpeg keeps its own license. Packagers must ship the
 matching FFmpeg license notices and source offer where required.
 

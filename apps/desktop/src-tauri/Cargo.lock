@@ -3661,17 +3661,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "tafseel-asr"
+name = "timbre-asr"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "crispasr",
  "serde",
- "tafseel-engine",
+ "timbre-engine",
 ]
 
 [[package]]
-name = "tafseel-core"
+name = "timbre-core"
 version = "0.1.1"
 dependencies = [
  "dirs 6.0.0",
@@ -3688,23 +3688,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "tafseel-desktop"
+name = "timbre-desktop"
 version = "0.1.1"
 dependencies = [
  "dirs 6.0.0",
  "open",
  "serde",
  "serde_json",
- "tafseel-asr",
- "tafseel-core",
- "tafseel-engine",
+ "timbre-asr",
+ "timbre-core",
+ "timbre-engine",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
 ]
 
 [[package]]
-name = "tafseel-engine"
+name = "timbre-engine"
 version = "0.1.1"
 dependencies = [
  "anyhow",

@@ -1,4 +1,4 @@
-# Tafseel architecture
+# Timbre architecture
 
 ## Goals
 
@@ -14,7 +14,7 @@
 
 | Layer | Choice |
 |---|---|
-| Core logic | **Rust** (`crates/tafseel-core`) |
+| Core logic | **Rust** (`crates/timbre-core`) |
 | Desktop UI | **Tauri v2** + system webview + plain HTML/CSS/JS (Vite) |
 | Android UI | Native **Kotlin + Jetpack Compose** app (`apps/android`) |
 | Model runtime | **ONNX Runtime** (`ort`) first; CrispASR for Cohere transcription; libDF for DeepFilterNet; audio.cpp for GGUF |
@@ -39,8 +39,8 @@ Compose.
 ## Workspace
 
 ```
-crates/tafseel-core/     platform-independent logic (no UI)
-crates/tafseel-cli/      `tafseel` CLI: doctor, catalog, models, update
+crates/timbre-core/     platform-independent logic (no UI)
+crates/timbre-cli/      `timbre` CLI: doctor, catalog, models, update
 apps/desktop/             Tauri shell (Rust + web UI)
 apps/android/             Native Kotlin + Jetpack Compose shell
 assets/catalog/models.json bundled catalog
@@ -155,12 +155,12 @@ Each release publishes one `latest.json`:
 ```
 
 The manifest is schema version 1 (`schema_version: 1`); each platform asset
-carries an Ed25519 signature over `tafseel-update-v1\n<sha256>`.
+carries an Ed25519 signature over `timbre-update-v1\n<sha256>`.
 
-- Static URL: `https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`
+- Static URL: `https://github.com/root-1412/Timbre/releases/latest/download/latest.json`
   (not the API, to avoid rate limits).
 - Verify SHA-256 and the Ed25519 artifact signature against the public key
-  pinned at build time (`TAFSEEL_UPDATE_PUBLIC_KEY`).
+  pinned at build time (`TIMBRE_UPDATE_PUBLIC_KEY`).
 - Download in the background, then prompt to restart.
 - Never restart during an export or separation.
 - Keep the previous version for manual rollback (the updater itself only offers

@@ -1,6 +1,6 @@
-# Tafseel Desktop
+# Timbre Desktop
 
-The Tauri v2 shell around `tafseel-core`. It shows the local hardware, the
+The Tauri v2 shell around `timbre-core`. It shows the local hardware, the
 recommended model for each task, the model download link, and the installed
 model list.
 
