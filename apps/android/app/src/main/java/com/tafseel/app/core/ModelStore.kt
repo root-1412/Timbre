@@ -8,10 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.InputStream
-import java.security.MessageDigest
 
 class ModelImportException(message: String) : IOException(message)
 
@@ -55,6 +52,9 @@ class ModelStore(private val context: Context) {
     fun list(): List<InstalledModel> = readIndex().models
 
     fun remove(id: String) {
+        if (!isSafeModelComponent(id)) {
+            throw ModelImportException("invalid model id `$id`")
+        }
         val index = readIndex()
         if (index.models.none { it.id == id }) {
             throw ModelImportException("model `$id` is not installed")
@@ -64,52 +64,79 @@ class ModelStore(private val context: Context) {
     }
 
     fun import(uri: Uri, entry: ModelEntry): InstalledModel {
-        val directory = File(modelsDir, entry.id)
-        directory.mkdirs()
+        validateEntry(entry)
+        if (!modelsDir.exists() && !modelsDir.mkdirs()) {
+            throw ModelImportException("could not create models directory")
+        }
+        val staging = File(modelsDir, "stage-${entry.id}-${System.nanoTime()}")
+        if (!staging.mkdirs()) {
+            throw ModelImportException("could not create staging directory for ${entry.name}")
+        }
         try {
             return if (entry.files.size == 1) {
-                importSingle(uri, entry, directory)
+                importSingle(uri, entry, staging)
             } else {
-                importTree(uri, entry, directory)
+                importTree(uri, entry, staging)
             }
         } catch (error: Exception) {
-            directory.deleteRecursively()
+            staging.deleteRecursively()
             throw error
         }
     }
 
-    private fun importSingle(uri: Uri, entry: ModelEntry, directory: File): InstalledModel {
-        val expected = entry.files.firstOrNull()
-            ?: throw ModelImportException("the catalog has no file for ${entry.name}")
-        val actual = sha256(uri)
-        if (!actual.equals(expected.sha256, ignoreCase = true)) {
-            throw ModelImportException(
-                "SHA-256 mismatch for ${expected.name}: expected ${expected.sha256}, got $actual",
-            )
+    private fun validateEntry(entry: ModelEntry) {
+        if (!isSafeModelComponent(entry.id)) {
+            throw ModelImportException("invalid model id `${entry.id}`")
         }
-        val target = File(directory, expected.name)
-        copy(uri, target)
-        return record(entry, listOf(InstalledFile(expected.name, target.absolutePath, actual)))
+        for (file in entry.files) {
+            if (!isSafeModelComponent(file.name)) {
+                throw ModelImportException("invalid file name `${file.name}` for ${entry.name}")
+            }
+        }
     }
 
-    private fun importTree(uri: Uri, entry: ModelEntry, directory: File): InstalledModel {
+    private fun importSingle(uri: Uri, entry: ModelEntry, staging: File): InstalledModel {
+        val expected = entry.files.firstOrNull()
+            ?: throw ModelImportException("the catalog has no file for ${entry.name}")
+        val staged = File(staging, expected.name)
+        val actual = context.contentResolver.openInputStream(uri)?.use { input ->
+            copyAndVerify(input, staged, expected.sha256)
+        } ?: throw ModelImportException("could not read the selected file")
+        val files = listOf(installedFile(entry, expected.name, actual))
+        return commit(entry, staging, files)
+    }
+
+    private fun importTree(uri: Uri, entry: ModelEntry, staging: File): InstalledModel {
         val tree = DocumentFile.fromTreeUri(context, uri)
             ?: throw ModelImportException("could not open the selected folder")
         val installed = mutableListOf<InstalledFile>()
         for (expected in entry.files) {
             val document = tree.findFile(expected.name)
                 ?: throw ModelImportException("${expected.name} is missing from the selected folder")
-            val actual = sha256(document.uri)
-            if (!actual.equals(expected.sha256, ignoreCase = true)) {
-                throw ModelImportException(
-                    "SHA-256 mismatch for ${expected.name}: expected ${expected.sha256}, got $actual",
-                )
-            }
-            val target = File(directory, expected.name)
-            copy(document.uri, target)
-            installed += InstalledFile(expected.name, target.absolutePath, actual)
+            val staged = File(staging, expected.name)
+            val actual = context.contentResolver.openInputStream(document.uri)?.use { input ->
+                copyAndVerify(input, staged, expected.sha256)
+            } ?: throw ModelImportException("could not read ${expected.name}")
+            installed += installedFile(entry, expected.name, actual)
         }
-        return record(entry, installed)
+        return commit(entry, staging, installed)
+    }
+
+    private fun installedFile(entry: ModelEntry, name: String, sha256: String): InstalledFile {
+        val target = File(File(modelsDir, entry.id), name)
+        return InstalledFile(name, target.absolutePath, sha256)
+    }
+
+    private fun commit(
+        entry: ModelEntry,
+        staging: File,
+        files: List<InstalledFile>,
+    ): InstalledModel {
+        var recorded: InstalledModel? = null
+        swapModelDirectory(modelsDir, entry.id, staging) {
+            recorded = record(entry, files)
+        }
+        return recorded ?: throw ModelImportException("model `${entry.id}` was not recorded")
     }
 
     private fun record(entry: ModelEntry, files: List<InstalledFile>): InstalledModel {
@@ -125,35 +152,6 @@ class ModelStore(private val context: Context) {
         val index = readIndex()
         writeIndex(index.copy(models = index.models.filterNot { it.id == entry.id } + installed))
         return installed
-    }
-
-    private fun copy(uri: Uri, target: File) {
-        target.parentFile?.mkdirs()
-        val temporary = File(target.parentFile, ".${target.name}.tmp")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(temporary).use { output -> input.copyTo(output) }
-        } ?: throw ModelImportException("could not read the selected file")
-        if (!temporary.renameTo(target)) {
-            temporary.copyTo(target, overwrite = true)
-            temporary.delete()
-        }
-    }
-
-    private fun sha256(uri: Uri): String {
-        val input = context.contentResolver.openInputStream(uri)
-            ?: throw ModelImportException("could not read the selected file")
-        return input.use { sha256(it) }
-    }
-
-    private fun sha256(input: InputStream): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buffer = ByteArray(1024 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            digest.update(buffer, 0, read)
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun readIndex(): InstalledIndex =

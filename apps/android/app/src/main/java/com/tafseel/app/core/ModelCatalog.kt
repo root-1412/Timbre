@@ -83,8 +83,17 @@ object Tasks {
 object CatalogLoader {
     private val json = Json { ignoreUnknownKeys = true }
 
+    fun decode(text: String): ModelCatalog {
+        val catalog = json.decodeFromString<ModelCatalog>(text)
+        require(catalog.schemaVersion == 1) {
+            "unsupported catalog schema_version ${catalog.schemaVersion}"
+        }
+        require(catalog.models.isNotEmpty()) { "model catalog is empty" }
+        return catalog
+    }
+
     fun load(context: Context): ModelCatalog =
         context.assets.open("catalog/models.json").bufferedReader().use { reader ->
-            json.decodeFromString<ModelCatalog>(reader.readText())
+            decode(reader.readText())
         }
 }
