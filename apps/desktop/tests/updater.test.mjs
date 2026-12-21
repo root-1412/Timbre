@@ -49,8 +49,15 @@ test("updater downloads an available update and installs it on the next click", 
     calls.map(([command]) => command),
     ["check_update", "download_update", "install_update", "restart_app"],
   );
-  assert.equal(calls[2][1].version, "0.2.0");
-  assert.equal(calls[2][1].path, "/tmp/Tafseel-0.2.0.AppImage");
+  assert.deepEqual(calls[2][1], {
+    version: "0.2.0",
+    path: "/tmp/Tafseel-0.2.0.AppImage",
+    asset: {
+      url: "https://example.test/Tafseel-0.2.0.AppImage",
+      sha256: "a".repeat(64),
+      size_bytes: 10,
+    },
+  });
   assert.equal(toasts.at(-1)[1], "success");
 });
 

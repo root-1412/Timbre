@@ -98,6 +98,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
       const outcome = await invoke("install_update", {
         version: pending.latest,
         path: downloadedPath,
+        asset: pending.asset,
       });
       toast(outcome?.message || "Update installed.", "success");
       if (outcome?.restart_required) {

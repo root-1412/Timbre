@@ -10,6 +10,8 @@ description = "Tafseel release tooling: check versions and generate latest.json 
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
 semver.workspace = true
 serde_json.workspace = true
 tafseel-core = { path = "../tafseel-core" }

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tafseel_core::catalog::Task;
 use tafseel_core::modelstore::ModelStore;
 use tafseel_core::recommend::{Recommendation, Recommender};
-use tafseel_core::update::{download_asset, verify_asset};
+use tafseel_core::update::{download_asset, verify_asset_signature, verify_downloaded_asset};
 use tafseel_core::{
     current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TafseelSettings,
     UpdateAsset, UpdateManifest,
@@ -124,6 +124,15 @@ const DEFAULT_UPDATE_URL: &str = concat!(
     env!("CARGO_PKG_REPOSITORY"),
     "/releases/latest/download/latest.json"
 );
+
+const UPDATE_PUBLIC_KEY: Option<&str> = option_env!("TAFSEEL_UPDATE_PUBLIC_KEY");
+
+fn update_public_key() -> Result<&'static str, String> {
+    UPDATE_PUBLIC_KEY
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| "TAFSEEL_UPDATE_PUBLIC_KEY was not set when Tafseel was built".to_string())
+}
 
 /// Make `asset://` audio work in an installed build.
 ///
@@ -387,12 +396,19 @@ async fn check_update(manifest_url: Option<String>) -> Result<UpdateCheck, Strin
             .is_newer_than(&current)
             .map_err(|error| error.to_string())?;
         let platform = current_platform_key();
+        let asset = manifest.asset_for(&platform).cloned();
+        if update_available {
+            if let Some(asset) = asset.as_ref() {
+                let key = update_public_key()?;
+                verify_asset_signature(asset, key).map_err(|error| error.to_string())?;
+            }
+        }
         Ok(UpdateCheck {
             current,
             latest: manifest.version.clone(),
             update_available,
             notes: manifest.notes.clone(),
-            asset: manifest.asset_for(&platform).cloned(),
+            asset,
         })
     })
     .await
@@ -446,14 +462,17 @@ fn update_download_path(
 #[tauri::command]
 async fn download_update(version: String, asset: UpdateAsset) -> Result<UpdateDownload, String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let key = update_public_key()?;
+        verify_asset_signature(&asset, key).map_err(|error| error.to_string())?;
         let destination = update_download_path(&version, &asset.url, None)?;
-        if destination.is_file() && verify_asset(&destination, &asset).is_ok() {
+        if destination.is_file() && verify_downloaded_asset(&destination, &asset, key).is_ok() {
             return Ok(UpdateDownload {
                 version,
                 path: destination.display().to_string(),
             });
         }
         download_asset(&asset, &destination).map_err(|error| error.to_string())?;
+        verify_downloaded_asset(&destination, &asset, key).map_err(|error| error.to_string())?;
         Ok(UpdateDownload {
             version,
             path: destination.display().to_string(),
@@ -505,13 +524,19 @@ fn windows_update_install_message(version: &str) -> String {
     format!("Tafseel {version} installer started; the app will relaunch when it finishes.")
 }
 
-fn install_update_sync(version: &str, path: &Path) -> Result<UpdateInstall, String> {
+fn install_update_sync(
+    version: &str,
+    path: &Path,
+    asset: &UpdateAsset,
+    public_key_hex: &str,
+) -> Result<UpdateInstall, String> {
     if !path.is_file() {
         return Err(format!(
             "downloaded update `{}` does not exist",
             path.display()
         ));
     }
+    verify_downloaded_asset(path, asset, public_key_hex).map_err(|error| error.to_string())?;
 
     #[cfg(target_os = "linux")]
     {
@@ -551,10 +576,17 @@ fn install_update_sync(version: &str, path: &Path) -> Result<UpdateInstall, Stri
 }
 
 #[tauri::command]
-async fn install_update(version: String, path: String) -> Result<UpdateInstall, String> {
-    tauri::async_runtime::spawn_blocking(move || install_update_sync(&version, Path::new(&path)))
-        .await
-        .map_err(|error| error.to_string())?
+async fn install_update(
+    version: String,
+    path: String,
+    asset: UpdateAsset,
+) -> Result<UpdateInstall, String> {
+    let public_key = update_public_key()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        install_update_sync(&version, Path::new(&path), &asset, public_key)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1265,6 +1297,42 @@ mod tests {
             update_file_name("https://example.test/assets/Tafseel.deb"),
             "Tafseel.deb"
         );
+    }
+
+    #[test]
+    fn install_update_rejects_tampered_artifact_before_installing() {
+        let dir = scratch_dir("update-tampered");
+        let current = dir.join("Tafseel.AppImage");
+        let downloaded = dir.join("downloaded.AppImage");
+        std::fs::write(&current, b"old version").unwrap();
+        std::fs::write(&downloaded, b"tampered payload").unwrap();
+        let asset = UpdateAsset {
+            url: String::new(),
+            sha256: "0".repeat(64),
+            size_bytes: Some(16),
+            signature: Some("00".repeat(64)),
+        };
+        let public_key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+
+        let error = match install_update_sync("0.2.0", &downloaded, &asset, public_key) {
+            Ok(_) => panic!("a tampered artifact must be rejected before installing"),
+            Err(error) => error,
+        };
+
+        assert!(error.contains("hash mismatch"), "{error}");
+        assert_eq!(std::fs::read(&current).unwrap(), b"old version");
+
+        let mut wrong_signature = asset.clone();
+        wrong_signature.sha256 =
+            "18d329ffdb6b606aada033d1a02875dff1bffbae1c1c8697d8d44f4e47604c32".into();
+        let error = match install_update_sync("0.2.0", &downloaded, &wrong_signature, public_key) {
+            Ok(_) => panic!("an invalid signature must be rejected before installing"),
+            Err(error) => error,
+        };
+        assert!(error.contains("signature"), "{error}");
+        assert_eq!(std::fs::read(&current).unwrap(), b"old version");
+        assert!(!dir.join("Tafseel.AppImage.previous").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(target_os = "linux")]

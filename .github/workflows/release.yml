@@ -46,6 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       APPIMAGE_EXTRACT_AND_RUN: "1"
+      TAFSEEL_UPDATE_PUBLIC_KEY: ${{ vars.TAFSEEL_UPDATE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +102,8 @@ jobs:
     name: Build Windows installer
     needs: validate
     runs-on: windows-latest
+    env:
+      TAFSEEL_UPDATE_PUBLIC_KEY: ${{ vars.TAFSEEL_UPDATE_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -169,6 +172,7 @@ jobs:
         env:
           TAG: ${{ needs.validate.outputs.tag }}
           VERSION: ${{ needs.validate.outputs.version }}
+          TAFSEEL_UPDATE_SIGNING_KEY: ${{ secrets.TAFSEEL_UPDATE_SIGNING_KEY }}
         run: |
           cargo run --quiet -p tafseel-release -- manifest \
             --version "$VERSION" \

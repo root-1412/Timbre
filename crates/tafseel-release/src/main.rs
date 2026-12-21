@@ -5,9 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
+use ed25519_dalek::{Signer, SigningKey};
 use semver::Version;
 use tafseel_core::ModelStore;
-use tafseel_core::update::{UpdateAsset, UpdateManifest};
+use tafseel_core::update::{UpdateAsset, UpdateManifest, update_signing_payload};
+
+const UPDATE_SIGNING_KEY_ENV: &str = "TAFSEEL_UPDATE_SIGNING_KEY";
 
 #[derive(Parser, Debug)]
 #[command(
@@ -24,6 +27,8 @@ struct Cli {
 enum Command {
     /// Generate the `latest.json` update manifest for a GitHub Release.
     Manifest(ManifestArgs),
+    /// Print the public key for `TAFSEEL_UPDATE_SIGNING_KEY`.
+    PublicKey,
     /// Check that a release tag matches the versions in the repository.
     CheckVersion(CheckVersionArgs),
 }
@@ -77,12 +82,43 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::PublicKey => {
+            let signing_key = signing_key_from_env()?;
+            println!("{}", public_key_from_seed(&signing_key.to_bytes()));
+            Ok(())
+        }
         Command::CheckVersion(args) => {
             let version = check_version(&args.tag, &args.root)?;
             println!("release versions match {version}");
             Ok(())
         }
     }
+}
+
+fn signing_key_from_env() -> Result<SigningKey> {
+    let raw = std::env::var(UPDATE_SIGNING_KEY_ENV).ok();
+    signing_key_from_seed(raw.as_deref())
+}
+
+fn signing_key_from_seed(seed_hex: Option<&str>) -> Result<SigningKey> {
+    let seed_hex = seed_hex
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .with_context(|| format!("{UPDATE_SIGNING_KEY_ENV} is not set"))?;
+    ensure!(
+        seed_hex.len() == 64,
+        "{UPDATE_SIGNING_KEY_ENV} must be exactly 64 hex characters"
+    );
+    let seed_bytes = hex::decode(seed_hex)
+        .with_context(|| format!("{UPDATE_SIGNING_KEY_ENV} must be valid hex"))?;
+    let seed: [u8; 32] = seed_bytes
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("{UPDATE_SIGNING_KEY_ENV} must be 32 bytes"))?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+fn public_key_from_seed(seed: &[u8; 32]) -> String {
+    hex::encode(SigningKey::from_bytes(seed).verifying_key().to_bytes())
 }
 
 fn normalize_version(raw: &str) -> Result<String> {
@@ -184,6 +220,14 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 }
 
 fn build_manifest(args: &ManifestArgs) -> Result<UpdateManifest> {
+    let signing_key = signing_key_from_env()?;
+    build_manifest_with_signing_key(args, &signing_key)
+}
+
+fn build_manifest_with_signing_key(
+    args: &ManifestArgs,
+    signing_key: &SigningKey,
+) -> Result<UpdateManifest> {
     let version = normalize_version(&args.version)?;
     let tag = args.tag.clone().unwrap_or_else(|| format!("v{version}"));
     validate_tag(&tag)?;
@@ -222,13 +266,14 @@ fn build_manifest(args: &ManifestArgs) -> Result<UpdateManifest> {
             url_encode_file_name(&tag),
             url_encode_file_name(file_name)
         );
+        let signature = signing_key.sign(&update_signing_payload(&sha256));
         platforms.insert(
             platform,
             UpdateAsset {
                 url,
                 sha256,
                 size_bytes: Some(size_bytes),
-                signature: None,
+                signature: Some(hex::encode(signature.to_bytes())),
             },
         );
     }
@@ -359,6 +404,12 @@ fn toml_value(text: &str, section: &str, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
+    use tafseel_core::update::{update_signing_payload, verify_asset_signature};
+
+    fn test_signing_key() -> SigningKey {
+        SigningKey::from_bytes(&[7u8; 32])
+    }
 
     fn manifest_args(asset: &std::path::Path) -> ManifestArgs {
         ManifestArgs {
@@ -379,7 +430,9 @@ mod tests {
         let asset_path = directory.path().join("Tafseel_0.2.0_amd64.AppImage");
         std::fs::write(&asset_path, b"release artifact").unwrap();
 
-        let manifest = build_manifest(&manifest_args(&asset_path)).unwrap();
+        let signing_key = test_signing_key();
+        let manifest =
+            build_manifest_with_signing_key(&manifest_args(&asset_path), &signing_key).unwrap();
 
         assert_eq!(manifest.schema_version, 1);
         assert_eq!(manifest.version, "0.2.0");
@@ -396,11 +449,61 @@ mod tests {
             "133cfccb5b503cf4040c95f3dfad56d07c1574283a1e39066b594f6ee33711ba"
         );
         assert_eq!(asset.size_bytes, Some(16));
-        assert!(asset.signature.is_none());
+        let signature = asset
+            .signature
+            .as_deref()
+            .expect("manifest asset should carry a signature");
+        assert_eq!(signature.len(), 128);
+        let public_key = public_key_from_seed(&signing_key.to_bytes());
+        verify_asset_signature(asset, &public_key).unwrap();
+        assert_eq!(
+            hex::decode(signature).unwrap(),
+            signing_key
+                .sign(&update_signing_payload(&asset.sha256))
+                .to_bytes()
+                .to_vec()
+        );
 
         let json = serde_json::to_value(&manifest).unwrap();
-        assert!(json["platforms"]["linux-x86_64"].get("signature").is_none());
+        assert_eq!(
+            json["platforms"]["linux-x86_64"]["signature"],
+            serde_json::json!(signature)
+        );
         assert_eq!(json["platforms"]["linux-x86_64"]["size_bytes"], 16);
+    }
+
+    #[test]
+    fn rejects_missing_and_invalid_signing_keys() {
+        assert!(signing_key_from_seed(None).is_err());
+        assert!(signing_key_from_seed(Some("")).is_err());
+        assert!(signing_key_from_seed(Some("   ")).is_err());
+        assert!(signing_key_from_seed(Some(&"ab".repeat(31))).is_err());
+        assert!(signing_key_from_seed(Some(&"ab".repeat(33))).is_err());
+        assert!(signing_key_from_seed(Some(&"zz".repeat(32))).is_err());
+        assert!(signing_key_from_seed(Some(&"ab".repeat(32))).is_ok());
+    }
+
+    #[test]
+    fn public_key_from_seed_is_deterministic_hex() {
+        let rfc_seed: [u8; 32] =
+            hex::decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap()
+                .try_into()
+                .unwrap();
+        assert_eq!(
+            public_key_from_seed(&rfc_seed),
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+        );
+
+        let seed = [7u8; 32];
+        let public_key = public_key_from_seed(&seed);
+        assert_eq!(public_key.len(), 64);
+        assert_eq!(public_key, public_key_from_seed(&seed));
+        assert!(
+            public_key
+                .chars()
+                .all(|character| character.is_ascii_hexdigit())
+        );
     }
 
     #[test]
@@ -413,7 +516,7 @@ mod tests {
         args.tag = None;
         args.published_at = None;
 
-        let manifest = build_manifest(&args).unwrap();
+        let manifest = build_manifest_with_signing_key(&args, &test_signing_key()).unwrap();
 
         assert!(manifest.version == "0.2.0");
         assert!(
@@ -438,30 +541,30 @@ mod tests {
             "linux-x86_64={}",
             directory.path().join("missing").display()
         )];
-        assert!(build_manifest(&missing).is_err());
+        assert!(build_manifest_with_signing_key(&missing, &test_signing_key()).is_err());
 
         let mut malformed = manifest_args(&asset_path);
         malformed.assets = vec!["linux-x86_64".into()];
-        assert!(build_manifest(&malformed).is_err());
+        assert!(build_manifest_with_signing_key(&malformed, &test_signing_key()).is_err());
 
         let mut duplicate = manifest_args(&asset_path);
         duplicate.assets = vec![
             format!("linux-x86_64={}", asset_path.display()),
             format!("linux-x86_64={}", asset_path.display()),
         ];
-        assert!(build_manifest(&duplicate).is_err());
+        assert!(build_manifest_with_signing_key(&duplicate, &test_signing_key()).is_err());
 
         let mut invalid_platform = manifest_args(&asset_path);
         invalid_platform.assets = vec![format!("linux x86={}", asset_path.display())];
-        assert!(build_manifest(&invalid_platform).is_err());
+        assert!(build_manifest_with_signing_key(&invalid_platform, &test_signing_key()).is_err());
 
         let mut empty = manifest_args(&asset_path);
         empty.assets.clear();
-        assert!(build_manifest(&empty).is_err());
+        assert!(build_manifest_with_signing_key(&empty, &test_signing_key()).is_err());
 
         let mut rollout = manifest_args(&asset_path);
         rollout.rollout = 101;
-        assert!(build_manifest(&rollout).is_err());
+        assert!(build_manifest_with_signing_key(&rollout, &test_signing_key()).is_err());
     }
 
     #[test]
@@ -473,7 +576,10 @@ mod tests {
         for version in ["", "one", "0.2", "v0.2.0/evil"] {
             let mut args = manifest_args(&asset_path);
             args.version = version.into();
-            assert!(build_manifest(&args).is_err(), "version {version:?}");
+            assert!(
+                build_manifest_with_signing_key(&args, &test_signing_key()).is_err(),
+                "version {version:?}"
+            );
         }
         for tag in ["", "0.2.0", "v0.2/evil", "v0.2.0?x=1"] {
             assert!(validate_tag(tag).is_err(), "tag {tag:?}");
