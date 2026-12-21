@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "tafseel-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -1247,7 +1247,7 @@ dependencies = [
 
 [[package]]
 name = "tafseel-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "ed25519-dalek",
@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "tafseel-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "hound",
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "tafseel-release"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "clap",
