@@ -1,6 +1,6 @@
 [package]
 name = "timbre-desktop"
-version = "0.1.1"
+version = "0.1.2"
 description = "Timbre desktop shell"
 edition = "2021"
 rust-version = "1.77.2"

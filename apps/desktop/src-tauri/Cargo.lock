@@ -3661,59 +3661,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "timbre-asr"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "crispasr",
- "serde",
- "timbre-engine",
-]
-
-[[package]]
-name = "timbre-core"
-version = "0.1.1"
-dependencies = [
- "dirs 6.0.0",
- "ed25519-dalek",
- "fs2",
- "hex",
- "semver",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sysinfo",
- "thiserror 2.0.21",
- "ureq 2.12.1",
-]
-
-[[package]]
-name = "timbre-desktop"
-version = "0.1.1"
-dependencies = [
- "dirs 6.0.0",
- "open",
- "serde",
- "serde_json",
- "timbre-asr",
- "timbre-core",
- "timbre-engine",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
-]
-
-[[package]]
-name = "timbre-engine"
-version = "0.1.1"
-dependencies = [
- "anyhow",
- "hound",
- "ort",
- "rustfft",
-]
-
-[[package]]
 name = "tao"
 version = "0.38.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4110,6 +4057,59 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "timbre-asr"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "crispasr",
+ "serde",
+ "timbre-engine",
+]
+
+[[package]]
+name = "timbre-core"
+version = "0.1.2"
+dependencies = [
+ "dirs 6.0.0",
+ "ed25519-dalek",
+ "fs2",
+ "hex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sysinfo",
+ "thiserror 2.0.21",
+ "ureq 2.12.1",
+]
+
+[[package]]
+name = "timbre-desktop"
+version = "0.1.2"
+dependencies = [
+ "dirs 6.0.0",
+ "open",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "timbre-asr",
+ "timbre-core",
+ "timbre-engine",
+]
+
+[[package]]
+name = "timbre-engine"
+version = "0.1.2"
+dependencies = [
+ "anyhow",
+ "hound",
+ "ort",
+ "rustfft",
 ]
 
 [[package]]

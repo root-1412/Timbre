@@ -1280,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-cli"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -1291,7 +1291,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dirs",
  "ed25519-dalek",
@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "hound",
@@ -1320,7 +1320,7 @@ dependencies = [
 
 [[package]]
 name = "timbre-release"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "clap",
