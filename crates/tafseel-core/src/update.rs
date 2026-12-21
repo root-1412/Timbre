@@ -423,7 +423,10 @@ mod tests {
     #[test]
     fn download_limit_rejects_oversized_response_without_leaving_files() {
         let body = b"data";
-        let asset = asset_for(serve_once("200 OK", body), body);
+        let mut asset = asset_for(serve_once("200 OK", body), body);
+        // Keep the declared size within the limit so the request is actually
+        // made and the streaming bound (not the pre-flight check) rejects it.
+        asset.size_bytes = Some(3);
         let directory = tempfile::tempdir().unwrap();
         let destination = directory.path().join("Tafseel.AppImage");
         let part = destination.with_file_name("Tafseel.AppImage.part");
@@ -436,6 +439,30 @@ mod tests {
         );
         assert!(!destination.exists());
         assert!(!part.exists());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn download_limit_rejects_declared_oversized_asset_before_request() {
+        let asset = UpdateAsset {
+            url: "http://127.0.0.1:1/unreachable".into(),
+            sha256: "a".repeat(64),
+            size_bytes: Some(100),
+            signature: None,
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("Tafseel.AppImage");
+        let part = destination.with_file_name("Tafseel.AppImage.part");
+
+        let error = download_asset_with_limit(&asset, &destination, 3).unwrap_err();
+
+        assert!(
+            matches!(error, UpdateError::TooLarge { limit: 3 }),
+            "{error}"
+        );
+        assert!(!destination.exists());
+        assert!(!part.exists());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
     #[test]
