@@ -2,11 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildMixExportStems,
   clamp,
   computePeaks,
   dbToGain,
   effectiveMute,
   formatDuration,
+  MIX_OFFSET_MAX,
+  MIX_OFFSET_MIN,
   mixDurationSeconds,
   trimRegion,
 } from "../src/app/audio.js";
@@ -51,6 +54,68 @@ test("mixDurationSeconds accounts for positive offsets", () => {
     { buffer: null, offsetMs: 9000 },
   ];
   assert.equal(mixDurationSeconds(stems), 2);
+});
+
+test("mixDurationSeconds accounts for negative offsets", () => {
+  assert.equal(mixDurationSeconds([{ buffer: { duration: 2 }, offsetMs: -500 }]), 1.5);
+  assert.equal(mixDurationSeconds([{ buffer: { duration: 0.25 }, offsetMs: -500 }]), 0);
+});
+
+test("buildMixExportStems preserves negative offsets and mute/solo", () => {
+  assert.equal(MIX_OFFSET_MIN, -500);
+  assert.equal(MIX_OFFSET_MAX, 500);
+
+  const stems = [
+    {
+      decodedPath: "/tmp/a.wav",
+      gainDb: 30,
+      pan: -2,
+      offsetMs: -500,
+      mute: false,
+      solo: false,
+    },
+    {
+      decodedPath: "/tmp/b.wav",
+      gainDb: 0,
+      pan: 0,
+      offsetMs: 120,
+      mute: true,
+      solo: false,
+    },
+    {
+      decodedPath: "/tmp/c.wav",
+      gainDb: 0,
+      pan: 0,
+      offsetMs: 900,
+      mute: false,
+      solo: true,
+    },
+    {
+      decodedPath: null,
+      gainDb: 0,
+      pan: 0,
+      offsetMs: 0,
+      mute: false,
+      solo: true,
+    },
+  ];
+
+  const plain = buildMixExportStems(stems, false);
+  assert.equal(plain.length, 2);
+  assert.deepEqual(plain[0], {
+    path: "/tmp/a.wav",
+    gain_db: 24,
+    pan: -1,
+    mute: false,
+    offset_ms: -500,
+  });
+  assert.equal(plain[1].offset_ms, 500);
+
+  const soloed = buildMixExportStems(stems, true);
+  assert.deepEqual(
+    soloed.map((stem) => stem.path),
+    ["/tmp/c.wav"],
+  );
 });
 
 test("trimRegion orders handles and keeps a minimum region", () => {

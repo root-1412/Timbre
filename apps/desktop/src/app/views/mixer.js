@@ -2,10 +2,17 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import {
+  buildMixExportStems,
   clamp,
   dbToGain,
   effectiveMute,
   formatDuration,
+  MIX_GAIN_MAX,
+  MIX_GAIN_MIN,
+  MIX_OFFSET_MAX,
+  MIX_OFFSET_MIN,
+  MIX_PAN_MAX,
+  MIX_PAN_MIN,
   mixDurationSeconds,
 } from "../audio.js";
 import { button, h, toast } from "../dom.js";
@@ -15,12 +22,6 @@ import { state } from "../state.js";
 
 const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "aac", "mp4", "mkv", "mov", "webm"];
 const MAX_STEMS = 8;
-const GAIN_MIN = -24;
-const GAIN_MAX = 24;
-const PAN_MIN = -1;
-const PAN_MAX = 1;
-const OFFSET_MIN = -500;
-const OFFSET_MAX = 500;
 
 function emptyMix() {
   return {
@@ -149,7 +150,7 @@ async function startPlayback(fromMs = 0) {
     let panner = null;
     if (typeof audioContext.createStereoPanner === "function") {
       panner = audioContext.createStereoPanner();
-      panner.pan.value = clamp(stem.pan, PAN_MIN, PAN_MAX);
+      panner.pan.value = clamp(stem.pan, MIX_PAN_MIN, MIX_PAN_MAX);
       gain.connect(panner);
       tail = panner;
     }
@@ -221,7 +222,7 @@ function applyLiveControls() {
   for (const entry of entries) {
     const silent = effectiveMute(entry.stem, soloing);
     entry.gain.gain.value = silent ? 0 : dbToGain(entry.stem.gainDb);
-    if (entry.panner) entry.panner.pan.value = clamp(entry.stem.pan, PAN_MIN, PAN_MAX);
+    if (entry.panner) entry.panner.pan.value = clamp(entry.stem.pan, MIX_PAN_MIN, MIX_PAN_MAX);
   }
   if (masterGain) masterGain.gain.value = dbToGain(mix.masterGainDb);
   if (refs) {
@@ -241,30 +242,30 @@ function addStemRow(stem) {
   const panValue = h("span", { class: "mixer-value" }, stem.pan.toFixed(2));
   const gain = h("input", {
     type: "range",
-    min: String(GAIN_MIN),
-    max: String(GAIN_MAX),
+    min: String(MIX_GAIN_MIN),
+    max: String(MIX_GAIN_MAX),
     step: "0.5",
     value: String(stem.gainDb),
     "aria-label": `${stem.name} gain`,
   });
   gain.value = String(stem.gainDb);
   gain.addEventListener("input", () => {
-    stem.gainDb = clamp(Number(gain.value), GAIN_MIN, GAIN_MAX);
+    stem.gainDb = clamp(Number(gain.value), MIX_GAIN_MIN, MIX_GAIN_MAX);
     gainValue.textContent = `${stem.gainDb.toFixed(1)} dB`;
     applyLiveControls();
   });
 
   const pan = h("input", {
     type: "range",
-    min: String(PAN_MIN),
-    max: String(PAN_MAX),
+    min: String(MIX_PAN_MIN),
+    max: String(MIX_PAN_MAX),
     step: "0.05",
     value: String(stem.pan),
     "aria-label": `${stem.name} pan`,
   });
   pan.value = String(stem.pan);
   pan.addEventListener("input", () => {
-    stem.pan = clamp(Number(pan.value), PAN_MIN, PAN_MAX);
+    stem.pan = clamp(Number(pan.value), MIX_PAN_MIN, MIX_PAN_MAX);
     panValue.textContent = stem.pan.toFixed(2);
     applyLiveControls();
   });
@@ -285,15 +286,15 @@ function addStemRow(stem) {
 
   const offset = h("input", {
     type: "number",
-    min: String(OFFSET_MIN),
-    max: String(OFFSET_MAX),
+    min: String(MIX_OFFSET_MIN),
+    max: String(MIX_OFFSET_MAX),
     step: "10",
     value: String(stem.offsetMs),
     "aria-label": `${stem.name} offset in milliseconds`,
   });
   offset.value = String(stem.offsetMs);
   offset.addEventListener("change", () => {
-    stem.offsetMs = clamp(Number(offset.value) || 0, OFFSET_MIN, OFFSET_MAX);
+    stem.offsetMs = clamp(Number(offset.value) || 0, MIX_OFFSET_MIN, MIX_OFFSET_MAX);
     offset.value = String(stem.offsetMs);
     restartIfPlaying();
     updateTransport();
@@ -403,11 +404,11 @@ async function importStem(sourcePath, overrides = {}) {
     name: overrides.name || baseName(sourcePath),
     decodedPath: null,
     buffer: null,
-    gainDb: clamp(overrides.gainDb ?? 0, GAIN_MIN, GAIN_MAX),
-    pan: clamp(overrides.pan ?? 0, PAN_MIN, PAN_MAX),
+    gainDb: clamp(overrides.gainDb ?? 0, MIX_GAIN_MIN, MIX_GAIN_MAX),
+    pan: clamp(overrides.pan ?? 0, MIX_PAN_MIN, MIX_PAN_MAX),
     mute: Boolean(overrides.mute),
     solo: Boolean(overrides.solo),
-    offsetMs: clamp(overrides.offsetMs ?? 0, OFFSET_MIN, OFFSET_MAX),
+    offsetMs: clamp(overrides.offsetMs ?? 0, MIX_OFFSET_MIN, MIX_OFFSET_MAX),
     loading: true,
     error: null,
   };
@@ -442,17 +443,7 @@ function removeStem(stem) {
 }
 
 async function exportMix() {
-  const soloing = anySolo();
-  const stems = mix.stems
-    .filter((stem) => stem.decodedPath && !effectiveMute(stem, soloing))
-    .map((stem) => ({
-      path: stem.decodedPath,
-      gain_db: clamp(stem.gainDb, GAIN_MIN, GAIN_MAX),
-      pan: clamp(stem.pan, PAN_MIN, PAN_MAX),
-      mute: false,
-      // The Rust renderer only supports positive offsets.
-      offset_ms: Math.max(0, clamp(stem.offsetMs, OFFSET_MIN, OFFSET_MAX)),
-    }));
+  const stems = buildMixExportStems(mix.stems, anySolo());
   if (!stems.length) {
     toast("Add at least one audible stem before exporting.", "error");
     return;
@@ -522,7 +513,7 @@ async function loadProject(project) {
   mix.projectId = project.id;
   mix.projectName = project.name;
   const data = project.data ?? {};
-  mix.masterGainDb = clamp(data.masterGainDb ?? 0, GAIN_MIN, GAIN_MAX);
+  mix.masterGainDb = clamp(data.masterGainDb ?? 0, MIX_GAIN_MIN, MIX_GAIN_MAX);
   mix.loop = Boolean(data.loop);
   mix.loopStartMs = Math.max(0, Number(data.loopStartMs) || 0);
   mix.loopEndMs = Math.max(0, Number(data.loopEndMs) || 0);
@@ -639,13 +630,13 @@ function build() {
 
   const masterValue = h("span", { class: "mixer-value" }, "0.0 dB");
   const master = slider({
-    min: GAIN_MIN,
-    max: GAIN_MAX,
+    min: MIX_GAIN_MIN,
+    max: MIX_GAIN_MAX,
     step: 0.5,
     value: mix.masterGainDb,
     label: "Master gain",
     onInput: (value) => {
-      mix.masterGainDb = clamp(value, GAIN_MIN, GAIN_MAX);
+      mix.masterGainDb = clamp(value, MIX_GAIN_MIN, MIX_GAIN_MAX);
       applyLiveControls();
     },
   });

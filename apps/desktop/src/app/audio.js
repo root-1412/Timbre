@@ -24,6 +24,26 @@ export function effectiveMute(stem, anySolo) {
   return Boolean(stem?.mute) || (Boolean(anySolo) && !stem?.solo);
 }
 
+export const MIX_GAIN_MIN = -24;
+export const MIX_GAIN_MAX = 24;
+export const MIX_PAN_MIN = -1;
+export const MIX_PAN_MAX = 1;
+export const MIX_OFFSET_MIN = -500;
+export const MIX_OFFSET_MAX = 500;
+
+// Shape audible mixer stems for the Rust `render_mix` command.
+export function buildMixExportStems(stems, anySolo) {
+  return (stems ?? [])
+    .filter((stem) => stem?.decodedPath && !effectiveMute(stem, anySolo))
+    .map((stem) => ({
+      path: stem.decodedPath,
+      gain_db: clamp(stem.gainDb ?? 0, MIX_GAIN_MIN, MIX_GAIN_MAX),
+      pan: clamp(stem.pan ?? 0, MIX_PAN_MIN, MIX_PAN_MAX),
+      mute: false,
+      offset_ms: clamp(stem.offsetMs ?? 0, MIX_OFFSET_MIN, MIX_OFFSET_MAX),
+    }));
+}
+
 // Reduce a channel to at most `buckets` peak values in the 0..1 range.
 export function computePeaks(channelData, buckets = 400) {
   const data = channelData ?? [];
@@ -64,8 +84,8 @@ export function mixDurationSeconds(stems) {
   for (const stem of stems ?? []) {
     const duration = stem?.buffer?.duration;
     if (!Number.isFinite(duration)) continue;
-    const offset = Math.max(0, Number(stem.offsetMs) || 0) / 1000;
-    longest = Math.max(longest, offset + duration);
+    const offsetSeconds = (Number(stem.offsetMs) || 0) / 1000;
+    longest = Math.max(longest, Math.max(0, offsetSeconds + duration));
   }
   return longest;
 }

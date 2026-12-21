@@ -13,7 +13,9 @@ use tafseel_core::{
     current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TafseelSettings,
     UpdateAsset, UpdateManifest,
 };
-use tafseel_engine::{separate_file, BsRoformerModel, MusicSeparationOptions, SeparationOptions};
+use tafseel_engine::{
+    separate_file, BsRoformerModel, MixInput, MusicSeparationOptions, SeparationOptions,
+};
 use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
@@ -887,73 +889,32 @@ async fn render_mix(
     output_path: String,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut decoded = Vec::new();
-        let mut sample_rate = 48_000u32;
-
+        let mut inputs = Vec::new();
         for stem in stems {
             if stem.mute {
                 continue;
             }
             let audio = tafseel_engine::wav::read_wav(Path::new(&stem.path))
                 .map_err(|error| error.to_string())?;
-            sample_rate = audio.sample_rate;
-            let stereo = audio.stereo().map_err(|error| error.to_string())?;
-            let offset = (stem.offset_ms / 1000.0 * audio.sample_rate as f64).round() as i64;
-            decoded.push((stem, stereo, offset));
+            inputs.push(MixInput {
+                audio,
+                gain_db: stem.gain_db,
+                pan: stem.pan,
+                offset_ms: stem.offset_ms,
+            });
         }
 
-        if decoded.is_empty() {
+        if inputs.is_empty() {
             return Err("add at least one audible stem".to_string());
         }
 
-        let shift = decoded
-            .iter()
-            .map(|(_, _, offset)| *offset)
-            .min()
-            .unwrap_or(0)
-            .min(0)
-            .unsigned_abs() as usize;
-        let max_frames = decoded
-            .iter()
-            .map(|(_, audio, offset)| (*offset + shift as i64) as usize + audio.frames())
-            .max()
-            .unwrap_or(0);
-
-        let mut left = vec![0.0f32; max_frames];
-        let mut right = vec![0.0f32; max_frames];
-        for (stem, audio, offset) in decoded {
-            let offset = (offset + shift as i64) as usize;
-            let gain = 10f32.powf(stem.gain_db / 20.0);
-            let pan = stem.pan.clamp(-1.0, 1.0);
-            let left_gain = gain * if pan > 0.0 { 1.0 - pan } else { 1.0 };
-            let right_gain = gain * if pan < 0.0 { 1.0 + pan } else { 1.0 };
-            let source = if audio.channel_count() == 1 {
-                let channel = &audio.channels[0];
-                (channel, channel)
-            } else {
-                (&audio.channels[0], &audio.channels[1])
-            };
-            for frame in 0..audio.frames() {
-                let target = offset + frame;
-                if target >= max_frames {
-                    break;
-                }
-                left[target] += source.0[frame] * left_gain;
-                right[target] += source.1[frame] * right_gain;
-            }
-        }
-
-        let mixed = tafseel_engine::wav::Audio::from_channels(sample_rate, vec![left, right])
+        let mixed = tafseel_engine::render_mix(&inputs, master_gain_db)
             .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        tafseel_engine::wav::write_pcm16(
-            Path::new(&output_path),
-            &mixed,
-            10f32.powf(master_gain_db / 20.0),
-        )
-        .map_err(|error| error.to_string())?;
+        tafseel_engine::wav::write_pcm16(Path::new(&output_path), &mixed, 1.0)
+            .map_err(|error| error.to_string())?;
         Ok(output_path)
     })
     .await
