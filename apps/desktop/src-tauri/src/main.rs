@@ -934,35 +934,8 @@ async fn render_editor(
     tauri::async_runtime::spawn_blocking(move || {
         let audio = tafseel_engine::wav::read_wav(Path::new(&source_path))
             .map_err(|error| error.to_string())?;
-        let stereo = audio.stereo().map_err(|error| error.to_string())?;
-        let rate = audio.sample_rate as f64;
-        let total = stereo.frames();
-        let start = (trim_start.max(0.0) * rate).round() as usize;
-        let end = (trim_end.max(0.0) * rate).round() as usize;
-        let start = start.min(total);
-        let end = end.min(total);
-        if end <= start {
-            return Err("the trim region is empty".to_string());
-        }
-        let frames = end - start;
-        let gain = 10f32.powf(gain_db / 20.0);
-        let fade_in_frames = (fade_in.max(0.0) * rate).round() as usize;
-        let fade_out_frames = (fade_out.max(0.0) * rate).round() as usize;
-        let mut left = Vec::with_capacity(frames);
-        let mut right = Vec::with_capacity(frames);
-        for index in 0..frames {
-            let mut envelope = gain;
-            if fade_in_frames > 0 && index < fade_in_frames {
-                envelope *= index as f32 / fade_in_frames as f32;
-            }
-            if fade_out_frames > 0 && index + fade_out_frames >= frames {
-                envelope *= (frames - index) as f32 / fade_out_frames as f32;
-            }
-            left.push(stereo.channels[0][start + index] * envelope);
-            right.push(stereo.channels[1][start + index] * envelope);
-        }
         let edited =
-            tafseel_engine::wav::Audio::from_channels(audio.sample_rate, vec![left, right])
+            tafseel_engine::render_edit(&audio, trim_start, trim_end, fade_in, fade_out, gain_db)
                 .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;

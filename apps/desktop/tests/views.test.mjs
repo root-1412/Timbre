@@ -130,6 +130,7 @@ const home = await import("../src/app/views/home.js");
 const mixer = await import("../src/app/views/mixer.js");
 const editor = await import("../src/app/views/editor.js");
 const transcribe = await import("../src/app/views/transcribe.js");
+const { getProject, saveProject } = await import("../src/app/projects.js");
 
 function transcribeState(overrides = {}) {
   return {
@@ -195,6 +196,94 @@ test("Editor starts with an empty canvas state and disabled export", () => {
   });
   assert.equal(findByClass(root, "editor-canvas") !== null, true);
   editor.unmount();
+});
+
+test("resetEditorForFile clears project identity and audio settings", () => {
+  const draft = {
+    projectId: "proj-old",
+    projectName: "Old edit",
+    sourcePath: "/tmp/old.wav",
+    name: "old.wav",
+    decodedPath: "/tmp/old-decoded.wav",
+    buffer: { duration: 2 },
+    trimStartMs: 250,
+    trimEndMs: 1500,
+    fadeIn: 0.2,
+    fadeOut: 0.4,
+    gainDb: -6,
+  };
+
+  editor.resetEditorForFile(draft, "/tmp/new.wav", "new.wav");
+
+  assert.equal(draft.projectId, null);
+  assert.equal(draft.projectName, "");
+  assert.equal(draft.sourcePath, "/tmp/new.wav");
+  assert.equal(draft.name, "new.wav");
+  assert.equal(draft.decodedPath, null);
+  assert.equal(draft.buffer, null);
+  assert.equal(draft.trimStartMs, 0);
+  assert.equal(draft.trimEndMs, 0);
+  assert.equal(draft.fadeIn, 0);
+  assert.equal(draft.fadeOut, 0);
+  assert.equal(draft.gainDb, 0);
+});
+
+test("opening a new file after a project saves under a new identity", () => {
+  const map = new Map();
+  const previousStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (key) => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => map.set(key, String(value)),
+    removeItem: (key) => map.delete(key),
+    clear: () => map.clear(),
+  };
+  try {
+    const loaded = saveProject({
+      kind: "editor",
+      name: "Existing edit",
+      data: { sourcePath: "/tmp/old.wav", trimStartMs: 100 },
+    });
+
+    const draft = {
+      projectId: loaded.id,
+      projectName: loaded.name,
+      sourcePath: "/tmp/old.wav",
+      name: "old.wav",
+      decodedPath: "/tmp/old-decoded.wav",
+      buffer: { duration: 2 },
+      trimStartMs: 100,
+      trimEndMs: 1200,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      gainDb: -3,
+    };
+    editor.resetEditorForFile(draft, "/tmp/new.wav", "new.wav");
+
+    const saved = saveProject({
+      id: draft.projectId,
+      kind: "editor",
+      name: draft.projectName || `Edit ${draft.name}`,
+      data: {
+        sourcePath: draft.sourcePath,
+        trimStartMs: draft.trimStartMs,
+        trimEndMs: draft.trimEndMs,
+        fadeIn: draft.fadeIn,
+        fadeOut: draft.fadeOut,
+        gainDb: draft.gainDb,
+      },
+    });
+
+    assert.notEqual(saved.id, loaded.id);
+    assert.equal(saved.name, "Edit new.wav");
+    assert.equal(saved.data.trimStartMs, 0);
+    const original = getProject(loaded.id);
+    assert.equal(original.name, "Existing edit");
+    assert.equal(original.data.sourcePath, "/tmp/old.wav");
+    assert.equal(original.data.trimStartMs, 100);
+  } finally {
+    if (previousStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previousStorage;
+  }
 });
 
 test("Transcribe lists the installed transcription models only", () => {

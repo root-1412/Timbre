@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
+import { createAsyncGuard } from "../async.js";
 import { clamp, dbToGain, formatDuration, monoPeaks, trimRegion } from "../audio.js";
 import { button, h, toast } from "../dom.js";
 import { baseName } from "../format.js";
@@ -34,6 +35,21 @@ let raf = 0;
 let peaks = null;
 let refs = null;
 let activeState = null;
+const importGuard = createAsyncGuard();
+
+export function resetEditorForFile(editor, path, name) {
+  editor.projectId = null;
+  editor.projectName = "";
+  editor.sourcePath = path;
+  editor.name = name;
+  editor.decodedPath = null;
+  editor.buffer = null;
+  editor.trimStartMs = 0;
+  editor.trimEndMs = 0;
+  editor.fadeIn = 0;
+  editor.fadeOut = 0;
+  editor.gainDb = 0;
+}
 
 function durationMs() {
   return (editor.buffer?.duration ?? 0) * 1000;
@@ -273,35 +289,42 @@ function setSourceLabel() {
 }
 
 async function importFile(path) {
-  if (!path) return;
+  if (!path) return false;
   stopPlayback();
-  editor.sourcePath = path;
-  editor.name = baseName(path);
-  editor.decodedPath = null;
-  editor.buffer = null;
-  editor.trimStartMs = 0;
-  editor.trimEndMs = 0;
-  editor.fadeIn = 0;
-  editor.fadeOut = 0;
-  editor.gainDb = 0;
+  const current = importGuard.begin();
+  resetEditorForFile(editor, path, baseName(path));
   peaks = null;
+  if (refs) refs.nameInput.value = "";
   setSourceLabel();
   syncTrimControls();
   drawWaveform();
 
+  let decoded;
   try {
-    const decoded = await invoke("prepare_audio", { path });
-    editor.decodedPath = decoded;
-    editor.buffer = await decodeFile(decoded);
-    const total = durationMs();
-    editor.trimStartMs = 0;
-    editor.trimEndMs = total;
-    peaks = monoPeaks(editor.buffer, 900);
-    syncTrimControls();
-    drawWaveform();
+    decoded = await invoke("prepare_audio", { path });
   } catch (error) {
-    toast(`${editor.name}: ${String(error)}`, "error");
+    if (current()) toast(`${editor.name}: ${String(error)}`, "error");
+    return false;
   }
+  if (!current()) return false;
+  editor.decodedPath = decoded;
+
+  let buffer;
+  try {
+    buffer = await decodeFile(decoded);
+  } catch (error) {
+    if (current()) toast(`${editor.name}: ${String(error)}`, "error");
+    return false;
+  }
+  if (!current()) return false;
+  editor.buffer = buffer;
+  const total = durationMs();
+  editor.trimStartMs = 0;
+  editor.trimEndMs = total;
+  peaks = monoPeaks(editor.buffer, 900);
+  syncTrimControls();
+  drawWaveform();
+  return true;
 }
 
 async function chooseFile() {
@@ -388,30 +411,30 @@ function saveEditProject() {
 
 async function loadProject(project) {
   stopPlayback();
-  editor.projectId = project.id;
-  editor.projectName = project.name;
   const data = project.data ?? {};
-  if (refs) refs.nameInput.value = project.name;
   if (!data.sourcePath) {
     toast("This project has no source file.", "error");
     return;
   }
-  // importFile resets the trim/fade values, so apply the saved settings after.
-  await importFile(data.sourcePath);
-  if (editor.buffer) {
-    const region = trimRegion(
-      Math.max(0, Number(data.trimStartMs) || 0),
-      Number(data.trimEndMs) || durationMs(),
-      durationMs(),
-    );
-    editor.trimStartMs = region.start;
-    editor.trimEndMs = region.end;
-    editor.fadeIn = Math.max(0, Number(data.fadeIn) || 0);
-    editor.fadeOut = Math.max(0, Number(data.fadeOut) || 0);
-    editor.gainDb = clamp(data.gainDb ?? 0, GAIN_MIN, GAIN_MAX);
-    syncTrimControls();
-    drawWaveform();
-  }
+  // importFile resets the trim/fade values and project identity, so apply the
+  // saved settings after a successful, still-current import.
+  const loaded = await importFile(data.sourcePath);
+  if (!loaded || !editor.buffer) return;
+  const region = trimRegion(
+    Math.max(0, Number(data.trimStartMs) || 0),
+    Number(data.trimEndMs) || durationMs(),
+    durationMs(),
+  );
+  editor.trimStartMs = region.start;
+  editor.trimEndMs = region.end;
+  editor.fadeIn = Math.max(0, Number(data.fadeIn) || 0);
+  editor.fadeOut = Math.max(0, Number(data.fadeOut) || 0);
+  editor.gainDb = clamp(data.gainDb ?? 0, GAIN_MIN, GAIN_MAX);
+  editor.projectId = project.id;
+  editor.projectName = project.name;
+  if (refs) refs.nameInput.value = project.name;
+  syncTrimControls();
+  drawWaveform();
 }
 
 function slider({ min, max, step, value, label, onInput }) {
