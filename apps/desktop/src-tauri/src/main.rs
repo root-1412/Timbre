@@ -362,6 +362,11 @@ fn get_settings() -> TafseelSettings {
 }
 
 #[tauri::command]
+fn app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
 fn save_settings(settings: TafseelSettings) -> Result<(), String> {
     settings.save().map_err(|error| error.to_string())
 }
@@ -1149,6 +1154,7 @@ fn main() {
             recommend_models,
             list_installed_models,
             get_settings,
+            app_version,
             save_settings,
             verify_model,
             import_model,
@@ -1371,5 +1377,11 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_version_returns_the_package_version() {
+        assert_eq!(app_version(), env!("CARGO_PKG_VERSION"));
+        assert!(!app_version().is_empty());
     }
 }

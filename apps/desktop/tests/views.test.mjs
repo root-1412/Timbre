@@ -39,6 +39,9 @@ class FakeNode {
 
   addEventListener() {}
   removeEventListener() {}
+  querySelectorAll() {
+    return [];
+  }
   setAttribute(name, value) {
     this.attributes[name] = String(value);
   }
@@ -434,4 +437,59 @@ test("Transcribe repaints a result with the same shape but different text", () =
   };
   transcribe.render(root, state);
   assert.deepEqual(collectByClass(root, "segment-text").map(nodeText), ["ثانية"]);
+});
+
+test("Settings loads the app version from the backend and states the privacy boundary", async () => {
+  let resolveVersion;
+  const calls = [];
+  window.__TAURI_INTERNALS__ = {
+    invoke: (command, args, options) => {
+      calls.push([command, args, options]);
+      if (command === "app_version") {
+        return new Promise((resolve) => {
+          resolveVersion = resolve;
+        });
+      }
+      return Promise.reject(new Error(`unexpected command ${command}`));
+    },
+  };
+  const state = {
+    theme: "dark",
+    accent: "mint",
+    density: "comfortable",
+    radius: "soft",
+    motion: "full",
+    fontScale: "100",
+    settings: { processing_threads: 4, output_dir: null },
+    catalog: { updated_at: "2026-12-09" },
+    hardware: { cpu_brand: "Test CPU", cpu_features: {} },
+  };
+
+  try {
+    const settings = await import("../src/app/views/settings.js");
+    const root = new FakeNode("main");
+    settings.renderSettings(root, state);
+
+    const version = findByClass(root, "about-version");
+    assert.equal(nodeText(version), "…");
+    assert.deepEqual(calls, [["app_version", {}, undefined]]);
+
+    resolveVersion("9.8.7");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(version.textContent, "9.8.7");
+    assert.equal(
+      nodeText(findByClass(root, "about-note")),
+      "Tafseel does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
+    );
+
+    window.__TAURI_INTERNALS__.invoke = async () => {
+      throw new Error("app_version unavailable");
+    };
+    const fallback = new FakeNode("main");
+    settings.renderSettings(fallback, state);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(findByClass(fallback, "about-version").textContent, "");
+  } finally {
+    delete window.__TAURI_INTERNALS__;
+  }
 });

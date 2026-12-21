@@ -110,7 +110,7 @@ the input to 16 kHz mono with FFmpeg before it reaches the model.
 
 These are measured on the previous app where possible; see the notes in the
 catalog. Real speed depends on CPU, thermals and free memory, so the app shows
-an estimate and optionally offers a short calibration run.
+the catalog estimate rather than a measured benchmark.
 
 ## Adding a model
 

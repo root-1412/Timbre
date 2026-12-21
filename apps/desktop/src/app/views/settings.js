@@ -88,6 +88,7 @@ function build() {
   const chooseOutput = button("Choose folder", "secondary", pickOutputFolder);
   const saveBackend = button("Save", "primary", saveBackendSettings);
   const backendStatus = h("span", { class: "muted tiny" }, "");
+  const versionValue = h("span", { class: "about-version" }, "…");
 
   const root = h(
     "section",
@@ -142,7 +143,7 @@ function build() {
         "div",
         { class: "about-grid" },
         h("span", { class: "muted" }, "Version"),
-        h("span", {}, "0.1.0"),
+        versionValue,
         h("span", { class: "muted" }, "Catalog"),
         h("span", {}, activeState.catalog?.updated_at || "—"),
         h("span", { class: "muted" }, "Updates"),
@@ -151,7 +152,7 @@ function build() {
       h(
         "p",
         { class: "about-note muted tiny" },
-        "Tafseel does not send usage data. The network is used only to check for app updates.",
+        "Tafseel does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
       ),
       h(
         "details",
@@ -227,7 +228,18 @@ function build() {
     saveBackend,
     backendStatus,
   };
+  loadAppVersion(versionValue);
   return root;
+}
+
+function loadAppVersion(node) {
+  invoke("app_version")
+    .then((version) => {
+      node.textContent = typeof version === "string" ? version : "";
+    })
+    .catch(() => {
+      node.textContent = "";
+    });
 }
 
 function featureSummary(features) {

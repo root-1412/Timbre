@@ -16,23 +16,25 @@
 |---|---|
 | Core logic | **Rust** (`crates/tafseel-core`) |
 | Desktop UI | **Tauri v2** + system webview + plain HTML/CSS/JS (Vite) |
-| Android UI | Tauri v2 mobile, with small Kotlin plugins for Android-only APIs |
+| Android UI | Native **Kotlin + Jetpack Compose** app (`apps/android`) |
 | Model runtime | **ONNX Runtime** (`ort`) first; CrispASR for Cohere transcription; libDF for DeepFilterNet; audio.cpp for GGUF |
 | Media decode/encode | Rust decoders (`symphonia`) for audio; **FFmpeg as an external executable** for video muxing/encoding |
-| Updates | `latest.json` on GitHub Releases + SHA-256 verification (Ed25519 signing planned) |
+| Updates | `latest.json` on GitHub Releases + SHA-256 and Ed25519 signature verification against a build-pinned public key |
 | Persistence | JSON + app-owned directories (same spirit as the old app) |
 
-### Why Tauri
+### Why Tauri for desktop
 
 - Small binary: the UI uses the OS webview instead of shipping a browser engine.
 - The Rust backend is the same code the CLI tests use.
 - A first-class updater on desktop and a mature plugin ecosystem.
-- Android support in Tauri v2, with native plugins where Android needs them.
+- Android is a separate native **Kotlin + Jetpack Compose** app that shares the
+  model catalog data and core contracts, not the Tauri window.
 
 Alternatives considered: **Slint** (pure native, lightest, more UI work),
 **Flutter + Rust** (best mobile polish, larger runtime), **Compose Multiplatform
 + Rust** (reuses the old UI but keeps the JVM footprint). Tauri is the best
-balance for this product.
+balance for the desktop shell, while the Android shell stays native Kotlin +
+Compose.
 
 ## Workspace
 
@@ -40,6 +42,7 @@ balance for this product.
 crates/tafseel-core/     platform-independent logic (no UI)
 crates/tafseel-cli/      `tafseel` CLI: doctor, catalog, models, update
 apps/desktop/             Tauri shell (Rust + web UI)
+apps/android/             Native Kotlin + Jetpack Compose shell
 assets/catalog/models.json bundled catalog
 ```
 
@@ -54,7 +57,8 @@ assets/catalog/models.json bundled catalog
 | `update` | Parse update manifests, compare versions, verify artifacts |
 
 The core has no Tauri dependency, so it is unit-tested on every platform and
-reused by the CLI, the desktop shell and (through a JNI bridge) Android.
+reused by the CLI and the desktop shell. The Android app shares the catalog
+JSON and currently mirrors the catalog/recommendation flow in Kotlin.
 
 ## Data flow: model recommendation
 
@@ -137,31 +141,44 @@ Each release publishes one `latest.json`:
   "notes": "…",
   "published_at": "2026-12-09T00:00:00Z",
   "platforms": {
-    "windows-x86_64": { "url": "…", "sha256": "…", "size_bytes": 1 },
-    "linux-x86_64":   { "url": "…", "sha256": "…", "size_bytes": 1 },
-    "android-arm64":  { "url": "…", "sha256": "…", "size_bytes": 1 }
+    "windows-x86_64": {
+      "url": "…", "sha256": "…", "size_bytes": 1, "signature": "…"
+    },
+    "linux-x86_64": {
+      "url": "…", "sha256": "…", "size_bytes": 1, "signature": "…"
+    },
+    "android-arm64": {
+      "url": "…", "sha256": "…", "size_bytes": 1, "signature": "…"
+    }
   }
 }
 ```
 
+The manifest is schema version 1 (`schema_version: 1`); each platform asset
+carries an Ed25519 signature over `tafseel-update-v1\n<sha256>`.
+
 - Static URL: `https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`
   (not the API, to avoid rate limits).
-- Verify SHA-256; verify the manifest/artifact signature when signing is set up.
+- Verify SHA-256 and the Ed25519 artifact signature against the public key
+  pinned at build time (`TAFSEEL_UPDATE_PUBLIC_KEY`).
 - Download in the background, then prompt to restart.
 - Never restart during an export or separation.
-- Keep the previous version for rollback.
+- Keep the previous version for manual rollback (the updater itself only offers
+  newer versions; there is no downgrade flow).
 - The **model catalog updates separately** from the app, so adding a model does
   not require an app release.
 
-Android note: the app can download the APK and launch the installer, but Android
-always shows an install confirmation. Fully silent updates require Play Store or
+Android note: Android update support is not implemented yet. When added, the app
+will be able to download the APK and launch the installer, but Android always
+shows an install confirmation. Fully silent updates require Play Store or
 device-owner provisioning.
 
 ## Privacy
 
 - Hardware detection is local; it is never uploaded.
-- Network is used only for update checks and the model catalog/download the user
-  requested.
+- The desktop app's network is used only to check for and download app updates
+  from GitHub Releases. Model download links open the vendor page in the
+  user's browser.
 - No accounts, ads, analytics or crash reporting that transmits data.
 
 ## Milestones
@@ -173,5 +190,6 @@ device-owner provisioning.
 3. **Engines** — ONNX worker for Bandit/BS-RoFormer; DeepFilterNet; CrispASR
    (Cohere Transcribe 2).
 4. **Updates + CI** — GitHub Actions builds, signed manifest, in-app updater.
-5. **Android** — Tauri mobile shell, SAF import, foreground service, APK update.
+5. **Android** — native Kotlin + Jetpack Compose shell, SAF import, foreground
+   service, APK update.
 6. **Packaging** — Windows installer, Linux AppImage/Flatpak, APK.

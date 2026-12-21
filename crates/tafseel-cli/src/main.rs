@@ -351,6 +351,10 @@ fn models(command: ModelsCommand) -> Result<()> {
     }
 }
 
+fn resolve_update_platform(platform: Option<String>, detect: impl FnOnce() -> String) -> String {
+    platform.unwrap_or_else(detect)
+}
+
 fn update(command: UpdateCommand) -> Result<()> {
     match command {
         UpdateCommand::Check {
@@ -361,8 +365,8 @@ fn update(command: UpdateCommand) -> Result<()> {
         } => {
             let manifest = UpdateManifest::fetch(&manifest)
                 .with_context(|| format!("could not fetch {manifest}"))?;
-            let hardware = HardwareProfile::detect();
-            let platform = platform.unwrap_or_else(|| hardware.platform_key());
+            let platform =
+                resolve_update_platform(platform, || HardwareProfile::detect().platform_key());
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
             let newer = manifest.is_newer_than(&current).with_context(|| {
                 format!(
@@ -516,5 +520,34 @@ fn print_recommendation_line(recommendation: &Recommendation) {
     }
     for warning in &recommendation.warnings {
         println!("      ! {warning}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[test]
+    fn update_check_uses_the_supplied_platform_without_probing_hardware() {
+        let probed = Cell::new(false);
+        let platform = resolve_update_platform(Some("android-arm64".to_string()), || {
+            probed.set(true);
+            "linux-x86_64".to_string()
+        });
+        assert_eq!(platform, "android-arm64");
+        assert!(!probed.get());
+    }
+
+    #[test]
+    fn update_check_detects_the_platform_when_omitted() {
+        let probed = Cell::new(false);
+        let platform = resolve_update_platform(None, || {
+            probed.set(true);
+            "linux-x86_64".to_string()
+        });
+        assert_eq!(platform, "linux-x86_64");
+        assert!(probed.get());
     }
 }

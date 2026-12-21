@@ -19,7 +19,8 @@ crate and a CLI that already:
 - loads a bundled model catalog with verified SHA-256 hashes;
 - ranks models for the device and task;
 - verifies and imports downloaded model files into an app-owned store;
-- reads and verifies signed update manifests from GitHub Releases.
+- reads and verifies Ed25519-signed update manifests and artifacts against the
+  public key pinned at build time.
 
 **Milestone 2 — desktop shell.** `apps/desktop` is a Tauri v2 window that shows
 the device, the recommended model per task, the install-page button, the
@@ -31,7 +32,7 @@ feature contracts and proven audio math.
 ## Requirements
 
 - Rust stable (managed by [mise](https://mise.jdx.dev/) via `mise.toml`)
-- Node.js 20+ (for the Tauri frontend, once the shell lands)
+- Node.js 20+ (for the desktop frontend and the Tauri CLI)
 - On Linux: `webkit2gtk-4.1`, `gtk3` (already present on Omarchy)
 - FFmpeg is shipped/used as an external executable, not linked
 
@@ -90,12 +91,17 @@ rustc scripts/verify-linux-bundle.rs -o /tmp/verify-linux-bundle
 
 Pushing a `vMAJOR.MINOR.PATCH` tag (or manually running the **Release**
 workflow with an existing tag) builds and verifies the Linux bundles and the
-Windows NSIS installer, generates a single `latest.json` with both platform
-assets, and publishes them to GitHub Releases. The in-app updater checks
-`https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`.
-Windows users need system `ffmpeg`/`ffprobe` on `PATH` (or `TAFSEEL_FFMPEG`/
-`TAFSEEL_FFPROBE`); see `docs/windows-build.md`. See `docs/release.md` for the
-release tool and manual commands.
+Windows NSIS installer, generates a signed `latest.json` (`schema_version: 1`)
+with both platform assets, and publishes them to GitHub Releases. Release
+builds pin the updater's Ed25519 public key at compile time from
+`TAFSEEL_UPDATE_PUBLIC_KEY`; the workflow signs the manifest with the
+`TAFSEEL_UPDATE_SIGNING_KEY` secret. The in-app updater checks
+`https://github.com/root-1412/Tafseel/releases/latest/download/latest.json`,
+verifies the manifest signature before offering an update, and verifies the
+downloaded artifact's SHA-256 and signature before installing it. Windows users
+need system `ffmpeg`/`ffprobe` on `PATH` (or `TAFSEEL_FFMPEG`/
+`TAFSEEL_FFPROBE`); see `docs/windows-build.md`. See `docs/release.md` for
+signing-key setup, the release tool and manual commands.
 
 ## Run the Android app
 
@@ -164,13 +170,11 @@ docs/model-catalog.md          catalog schema and current entries
 
 ## Privacy
 
-Tafseel uses the network only to:
-
-- check for app updates from GitHub Releases;
-- fetch the model catalog / download a model the user chose.
-
-There is no telemetry, no account, no upload of audio, video or hardware data.
-Hardware detection is local and only used to rank models.
+Tafseel uses the network only to check for and download app updates from
+GitHub Releases. Model download links open the vendor page in your browser, so
+the download happens in the browser rather than through Tafseel. There is no
+telemetry, no account, and no upload of audio, video, hardware data or model
+files. Hardware detection is local and only used to rank models.
 
 ## License
 
