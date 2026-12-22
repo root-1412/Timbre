@@ -70,7 +70,7 @@ adb exec-out screencap -p > /tmp/timbre.png
 
 ## Permissions
 
-- `INTERNET` is declared for future update checks and catalog refresh.
+- The app does not declare `INTERNET`; it makes no network requests.
 - Model downloads happen in the browser; model files are imported through the
   Storage Access Framework, so no storage permission is needed.
 - The app does not request `READ_MEDIA_AUDIO` or broad storage access.
@@ -78,7 +78,7 @@ adb exec-out screencap -p > /tmp/timbre.png
 ## What is implemented
 
 - Device panel: RAM, CPU/SoC, ABI, free disk, low-RAM flag.
-- Model catalog parsed from `assets/catalog/models.json`.
+- Model catalog parsed from the shared repository `assets/catalog/models.json`.
 - Recommendation ranking for each task.
 - Open install page in the browser.
 - Import a model file (single-file models) or a folder (multi-file models).

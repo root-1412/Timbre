@@ -1,9 +1,8 @@
 // Pure helpers for turning a transcript into timestamps and subtitle files.
 //
 // Nothing here touches the DOM or Tauri, so the helpers stay testable and the
-// view can stay small. The cue timestamps mirror the Rust wrapper in
-// `crates/timbre-asr`, so an exported subtitle file is byte-identical to the
-// one the backend would have written.
+// view can stay small. This module is the single owner of TXT/SRT/VTT
+// formatting; the Rust ASR wrapper only returns transcript data.
 
 const LANGUAGE_LABELS = {
   auto: "Auto detect",
@@ -23,8 +22,7 @@ function secondsOf(value) {
 /**
  * Format a cue timestamp as `HH:MM:SS<separator>mmm`.
  *
- * `separator` is `,` for SubRip and `.` for WebVTT, matching the Rust
- * wrapper.
+ * `separator` is `,` for SubRip and `.` for WebVTT.
  */
 export function cueTimestamp(seconds, separator = ",") {
   const totalMillis = Math.round(Math.max(0, secondsOf(seconds)) * 1000);

@@ -11,8 +11,6 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
-use crate::modelstore::ModelStore;
-
 /// Domain-separation prefix for update artifact signatures.
 pub const UPDATE_SIGNATURE_CONTEXT: &[u8] = b"timbre-update-v1\n";
 
@@ -43,8 +41,6 @@ pub enum UpdateError {
     UnsupportedSchema(u32),
     #[error("update artifact exceeds the {limit} byte download limit")]
     TooLarge { limit: u64 },
-    #[error("model store error: {0}")]
-    ModelStore(#[from] crate::modelstore::ModelStoreError),
 }
 
 /// One downloadable artifact in an update manifest.
@@ -189,7 +185,7 @@ pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError>
         }
     }
 
-    let actual = ModelStore::sha256_file(path)?;
+    let actual = crate::hash::sha256_file(path)?;
     if actual.eq_ignore_ascii_case(&asset.sha256) {
         Ok(())
     } else {

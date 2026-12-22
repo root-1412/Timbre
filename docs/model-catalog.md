@@ -2,6 +2,8 @@
 
 The catalog is `assets/catalog/models.json`. It is data, not code: adding a
 model means adding an entry (and, ideally, testing it), not shipping a new app.
+Desktop, CLI and Android all bundle this single file; the Android Gradle build
+adds the repository `assets/` directory as an asset source set.
 
 ## Schema
 

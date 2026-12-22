@@ -1,8 +1,11 @@
 //! Timbre speech recognition.
 //!
 //! Wraps CrispASR's Cohere backend (`cohere_v2`) behind a small serializable
-//! API: load a model, transcribe mono audio into timestamped segments, and
-//! export the result as SRT or VTT subtitles.
+//! API: load a model and transcribe mono audio into timestamped segments.
+//!
+//! Display and subtitle export formatting live in the desktop frontend
+//! (`apps/desktop/src/app/transcript.js`), which owns the single implementation
+//! of TXT/SRT/VTT rendering.
 
 use std::path::Path;
 
@@ -58,40 +61,6 @@ pub struct Transcript {
     pub segments: Vec<TranscriptSegment>,
     /// All segment text, joined with newlines.
     pub text: String,
-}
-
-impl Transcript {
-    /// Render the transcript as SubRip (`.srt`) subtitles.
-    pub fn to_srt(&self) -> String {
-        let mut out = String::new();
-        for (index, segment) in self.segments.iter().enumerate() {
-            if index > 0 {
-                out.push('\n');
-            }
-            out.push_str(&format!(
-                "{}\n{} --> {}\n{}\n",
-                index + 1,
-                format_timestamp(segment.start, ','),
-                format_timestamp(segment.end, ','),
-                segment.text,
-            ));
-        }
-        out
-    }
-
-    /// Render the transcript as WebVTT (`.vtt`) subtitles.
-    pub fn to_vtt(&self) -> String {
-        let mut out = String::from("WEBVTT\n\n");
-        for segment in &self.segments {
-            out.push_str(&format!(
-                "{} --> {}\n{}\n\n",
-                format_timestamp(segment.start, '.'),
-                format_timestamp(segment.end, '.'),
-                segment.text,
-            ));
-        }
-        out
-    }
 }
 
 /// A loaded Cohere model, ready to transcribe.
@@ -298,19 +267,6 @@ fn ends_with_break_punctuation(word: &crispasr::SessionWord) -> bool {
     }
 }
 
-/// Format seconds as `HH:MM:SS<separator>mmm`.
-///
-/// `separator` is `,` for SubRip and `.` for WebVTT.
-fn format_timestamp(seconds: f64, separator: char) -> String {
-    let total_millis = (seconds.max(0.0) * 1000.0).round() as u64;
-    let millis = total_millis % 1000;
-    let total_seconds = total_millis / 1000;
-    let secs = total_seconds % 60;
-    let mins = (total_seconds / 60) % 60;
-    let hours = total_seconds / 3600;
-    format!("{hours:02}:{mins:02}:{secs:02}{separator}{millis:03}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,71 +279,6 @@ mod tests {
     }
 
     #[test]
-    fn builds_srt_with_arabic_text() {
-        let transcript = Transcript {
-            language: "ar".into(),
-            segments: vec![TranscriptSegment {
-                start: 0.0,
-                end: 2.5,
-                text: "مرحبا".into(),
-            }],
-            text: "مرحبا".into(),
-        };
-        let srt = transcript.to_srt();
-        assert!(srt.starts_with("1\n00:00:00,000 --> 00:00:02,500\nمرحبا"));
-    }
-
-    #[test]
-    fn builds_vtt_timestamp() {
-        let transcript = Transcript {
-            language: "ar".into(),
-            segments: vec![TranscriptSegment {
-                start: 1.25,
-                end: 3.0,
-                text: "اختبار".into(),
-            }],
-            text: "اختبار".into(),
-        };
-        assert!(
-            transcript
-                .to_vtt()
-                .contains("00:00:01.250 --> 00:00:03.000")
-        );
-    }
-
-    #[test]
-    fn formats_hours_and_minutes() {
-        assert_eq!(format_timestamp(3661.5, ','), "01:01:01,500");
-        assert_eq!(format_timestamp(0.0, '.'), "00:00:00.000");
-        assert_eq!(format_timestamp(-1.0, ','), "00:00:00,000");
-        assert_eq!(format_timestamp(7325.25, '.'), "02:02:05.250");
-    }
-
-    #[test]
-    fn srt_numbers_segments_and_separates_cues() {
-        let transcript = Transcript {
-            language: "ar".into(),
-            segments: vec![
-                TranscriptSegment {
-                    start: 0.0,
-                    end: 1.0,
-                    text: "أولى".into(),
-                },
-                TranscriptSegment {
-                    start: 1.0,
-                    end: 2.0,
-                    text: "ثانية".into(),
-                },
-            ],
-            text: "أولى\nثانية".into(),
-        };
-        assert_eq!(
-            transcript.to_srt(),
-            "1\n00:00:00,000 --> 00:00:01,000\nأولى\n\n2\n00:00:01,000 --> 00:00:02,000\nثانية\n"
-        );
-    }
-
-    #[test]
     fn model_and_transcript_can_cross_threads() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<Transcript>();
@@ -395,22 +286,6 @@ mod tests {
         // The desktop shell runs the transcription on a blocking worker.
         fn assert_send<T: Send>() {}
         assert_send::<TranscribeModel>();
-    }
-
-    #[test]
-    fn vtt_starts_with_the_header() {
-        let transcript = Transcript {
-            language: "ar".into(),
-            segments: vec![TranscriptSegment {
-                start: 1.25,
-                end: 3.0,
-                text: "اختبار".into(),
-            }],
-            text: "اختبار".into(),
-        };
-        let vtt = transcript.to_vtt();
-        assert!(vtt.starts_with("WEBVTT\n\n"));
-        assert!(vtt.contains("00:00:01.250 --> 00:00:03.000\nاختبار\n"));
     }
 
     fn word(text: &str, start: f64, end: f64) -> crispasr::SessionWord {

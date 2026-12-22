@@ -41,6 +41,13 @@ android {
         buildConfig = true
     }
 
+    sourceSets {
+        getByName("main") {
+            // Share the repository catalog instead of keeping a second copy.
+            assets.srcDir("../../../assets")
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

@@ -5,12 +5,11 @@
 //! into the app-owned model directory.
 
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::catalog::{Engine, ModelEntry, ModelFile, Task};
 
@@ -100,17 +99,7 @@ impl ModelStore {
 
     /// Compute the SHA-256 of a file without loading it into memory.
     pub fn sha256_file(path: &Path) -> Result<String, ModelStoreError> {
-        let mut file = fs::File::open(path)?;
-        let mut hasher = Sha256::new();
-        let mut buffer = [0u8; 1024 * 1024];
-        loop {
-            let read = file.read(&mut buffer)?;
-            if read == 0 {
-                break;
-            }
-            hasher.update(&buffer[..read]);
-        }
-        Ok(hex::encode(hasher.finalize()))
+        Ok(crate::hash::sha256_file(path)?)
     }
 
     /// Find which catalog file (if any) matches `path`.
@@ -435,6 +424,7 @@ fn unix_nanos() -> u128 {
 mod tests {
     use super::*;
     use crate::catalog::{ModelFile, Requirements};
+    use sha2::{Digest, Sha256};
 
     fn fake_model(sha256: String, bytes: &[u8]) -> ModelEntry {
         ModelEntry {

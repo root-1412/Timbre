@@ -9,6 +9,7 @@
 //!   hardware requirements).
 //! - [`recommend`] ranks the catalog for a device and task.
 //! - [`modelstore`] verifies and stores user-installed model files.
+//! - [`hash`] computes file digests shared by model and update verification.
 //! - [`preflight`] runs cheap checks before a long job to fail fast.
 //! - [`update`] reads signed update manifests and verifies artifacts.
 //!
@@ -18,6 +19,7 @@
 pub mod cache;
 pub mod catalog;
 pub mod hardware;
+pub mod hash;
 
 mod atomic;
 pub mod modelstore;
