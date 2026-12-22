@@ -25,8 +25,8 @@ The app updates itself from **GitHub Releases**. One release publishes
 | Linux | `Timbre_<ver>_amd64.AppImage` and `Timbre_<ver>_amd64.deb` | Replace the AppImage in place (keeping `.previous` as a manual rollback copy); deb upgrades through the package manager |
 | Android | `Timbre-<ver>-arm64.apk` | Download, verify, launch the package installer (user confirms) |
 
-The old repo's Inno Setup script is a useful reference:
-`safe to delete/Soundify-old/desktop/package-installer.sh`.
+The earlier Soundify Windows installer used Inno Setup; it is kept in the local
+`Soundify-Legacy-Archive/` reference snapshot, not in this repository.
 
 ## `latest.json`
 
@@ -84,8 +84,8 @@ dependency build tree next to the release binary, and rewrites their ELF
 `/usr/lib/Timbre` for both the deb and AppImage, and the binary carries
 `$ORIGIN/../lib/Timbre` in its `RUNPATH`. The AppImage target also enables
 `bundleMediaFramework` so the GStreamer `asset://` plugin is included and audio
-preview works. (`src-tauri/build.rs` also stages libraries for local dev builds
-when the CrispASR build tree is already present.)
+preview works. Local Linux dev runs stage the same runtime libraries after
+Cargo builds CrispASR through `scripts/dev-tauri.mjs` (`beforeDevCommand`).
 
 The AppImage build requires `patchelf` (the CI desktop job installs it).
 Verify both artifacts after building:

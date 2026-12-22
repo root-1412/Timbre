@@ -23,8 +23,8 @@ const UPDATE_SCHEMA_VERSION: u32 = 1;
 pub enum UpdateError {
     #[error("update manifest is invalid: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("could not download the update manifest: {0}")]
-    Http(String),
+    #[error("update request failed: {0}")]
+    Http(#[from] ureq::Error),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("invalid version `{0}`")]
@@ -97,14 +97,8 @@ impl UpdateManifest {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(20)))
             .build();
-        let mut response = ureq::Agent::new_with_config(agent)
-            .get(url)
-            .call()
-            .map_err(|error| UpdateError::Http(error.to_string()))?;
-        let body = response
-            .body_mut()
-            .read_to_string()
-            .map_err(|error| UpdateError::Http(error.to_string()))?;
+        let mut response = ureq::Agent::new_with_config(agent).get(url).call()?;
+        let body = response.body_mut().read_to_string()?;
         Self::parse(&body)
     }
 
@@ -232,8 +226,7 @@ pub fn download_asset_with_limit(
         .build();
     let response = ureq::Agent::new_with_config(config)
         .get(&asset.url)
-        .call()
-        .map_err(|error| UpdateError::Http(error.to_string()))?;
+        .call()?;
 
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
@@ -607,7 +600,9 @@ mod tests {
 
         let error = download_asset(&destination, &asset).unwrap_err();
 
-        assert!(matches!(error, UpdateError::Http(_)));
+        assert!(matches!(&error, UpdateError::Http(_)), "{error}");
+        assert!(std::error::Error::source(&error).is_some());
+        assert!(!error.to_string().contains("manifest"), "{error}");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 

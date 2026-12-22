@@ -7,13 +7,14 @@ use tauri::{Emitter, Manager, State};
 use timbre_core::cache::{MAX_DECODED_AUDIO_FILES, prune_audio_cache};
 use timbre_core::catalog::Task;
 use timbre_core::settings::TimbreSettings;
+use timbre_core::media::{decode_to_wav, ffmpeg_executable};
 use timbre_engine::bs_roformer::{BsRoformerModel, MusicSeparationOptions};
 use timbre_engine::edit::{EditOptions, render_edit};
 use timbre_engine::mix::MixInput;
 use timbre_engine::pipeline::{SeparationOptions, separate_file};
 use timbre_engine::wav::{read_wav, write_pcm16};
 
-use crate::media::{command_available, decode_to_wav, probe_duration};
+use crate::media::{command_available, probe_duration};
 use crate::paths::{cache_audio_dir, cache_audio_path, separation_output_dir};
 use crate::state::AppState;
 
@@ -120,7 +121,7 @@ pub(crate) async fn preflight_separation(
             });
         }
 
-        let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
+        let ffmpeg = ffmpeg_executable();
         if !command_available(&ffmpeg) {
             issues.push(PreflightIssue {
                 severity: Severity::Error,
@@ -180,7 +181,7 @@ pub(crate) async fn run_separation(
         let temporary = output_dir.join("input-48k.wav");
         if let Err(error) = decode_to_wav(&input_path, &temporary, 48_000, 2) {
             let _ = std::fs::remove_file(&temporary);
-            return Err(error);
+            return Err(error.to_string());
         }
 
         let mut last_percent = -1i32;
@@ -235,7 +236,7 @@ pub(crate) async fn run_music_separation(
         let output_dir = create_run_output_dir(&app, "music-separations", &settings, &approved)?;
 
         let temporary = cache_audio_path();
-        decode_to_wav(&input_path, &temporary, 44_100, 2)?;
+        decode_to_wav(&input_path, &temporary, 44_100, 2).map_err(|error| error.to_string())?;
         let input = match read_wav(&temporary) {
             Ok(input) => input,
             Err(error) => {
@@ -307,7 +308,7 @@ pub(crate) async fn prepare_audio(path: String) -> Result<String, String> {
         let temporary = output.with_extension("tmp.wav");
         if let Err(error) = decode_to_wav(&path, &temporary, 48_000, 2) {
             let _ = std::fs::remove_file(&temporary);
-            return Err(error);
+            return Err(error.to_string());
         }
         if let Err(error) = std::fs::rename(&temporary, &output) {
             let _ = std::fs::remove_file(&temporary);

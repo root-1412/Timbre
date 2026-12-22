@@ -310,14 +310,6 @@ test("Transcribe lists the installed transcription models only", () => {
       engine: "cohere",
       files: [],
     },
-    {
-      id: "whisper-old",
-      name: "Whisper Tiny (English)",
-      version: "1.0.0",
-      task: "transcription",
-      engine: "whisper",
-      files: [],
-    },
   ];
   transcribe.render(root, state);
   const select = findByClass(root, "transcribe-select");
@@ -369,7 +361,7 @@ test("Transcribe reports no speech and disables the exports for an empty transcr
   for (const button of buttons) assert.equal(button.disabled, true);
 });
 
-test("Transcribe only offers models the Cohere runtime can load", () => {
+test("Transcribe keeps only transcription-task installed models", () => {
   const installed = [
     {
       id: "cohere-nano",
@@ -384,13 +376,6 @@ test("Transcribe only offers models the Cohere runtime can load", () => {
       version: "1.0.0",
       task: "transcription",
       engine: "cohere",
-    },
-    {
-      id: "whisper-old",
-      name: "Whisper Tiny (English)",
-      version: "1.0.0",
-      task: "transcription",
-      engine: "whisper",
     },
     { id: "clean-one", name: "Clean One", version: "1.0", task: "clean-media", engine: "onnx" },
   ];

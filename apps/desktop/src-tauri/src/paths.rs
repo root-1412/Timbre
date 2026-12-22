@@ -98,15 +98,11 @@ pub(crate) fn separation_output_dir(
 }
 
 pub(crate) fn cache_audio_dir() -> PathBuf {
-    app_data_root().join("cache").join("audio")
+    timbre_core::cache::decoded_audio_dir(&app_data_root())
 }
 
 pub(crate) fn cache_audio_path() -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    cache_audio_dir().join(format!("decoded-{nanos}.wav"))
+    timbre_core::cache::new_decoded_audio_path(&app_data_root())
 }
 
 #[cfg(test)]

@@ -21,20 +21,15 @@ const LANGUAGES = [
   { id: "en", label: "English" },
 ];
 
-// The installed select must only offer models the Cohere/CrispASR runtime can
-// load. Older Whisper GGML files are still transcription models in the store,
-// but handing one to this backend is a guaranteed failure.
-const TRANSCRIPTION_ENGINES = new Set(["cohere"]);
-
 let activeState = null;
 let refs = null;
 let progressListening = false;
 let lastRenderedResult = null;
 
 export function transcriptionModels(appState) {
-  return (appState?.installed ?? []).filter(
-    (model) => model.task === "transcription" && TRANSCRIPTION_ENGINES.has(model.engine),
-  );
+  // Legacy engines are skipped when the backend loads the model store, so
+  // every transcription task remaining here can run on the Cohere backend.
+  return (appState?.installed ?? []).filter((model) => model.task === "transcription");
 }
 
 function exportStem() {

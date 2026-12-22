@@ -1,9 +1,9 @@
 use std::path::Path;
 
 use tauri::Emitter;
+use timbre_core::media::decode_to_wav;
 use timbre_core::settings::TimbreSettings;
 
-use crate::media::decode_to_wav;
 use crate::paths::cache_audio_path;
 
 /// Progress stages reported with the `transcription-progress` event.
@@ -54,7 +54,7 @@ pub(crate) async fn transcribe_audio(
         ) {
             let _ = std::fs::remove_file(&temporary);
             emit_transcription_progress(&app, 0.0, STAGE_FAILED);
-            return Err(error);
+            return Err(error.to_string());
         }
         let decoded = match timbre_engine::wav::read_wav(&temporary) {
             Ok(audio) => audio,

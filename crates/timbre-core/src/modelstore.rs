@@ -296,7 +296,19 @@ impl ModelStore {
             return Ok(InstalledIndex::default());
         }
         let json = fs::read_to_string(path)?;
-        Ok(serde_json::from_str(&json)?)
+        let mut value: serde_json::Value = serde_json::from_str(&json)?;
+        // Retired engines such as legacy Whisper records are skipped instead
+        // of breaking the whole installed-model index.
+        if let Some(models) = value.get_mut("models").and_then(serde_json::Value::as_array_mut) {
+            models.retain(|model| {
+                model
+                    .get("engine")
+                    .and_then(serde_json::Value::as_str)
+                    .and_then(|engine| engine.parse::<Engine>().ok())
+                    .is_some()
+            });
+        }
+        Ok(serde_json::from_value(value)?)
     }
 
     fn save_index(&self, index: &InstalledIndex) -> Result<(), ModelStoreError> {
@@ -852,6 +864,45 @@ mod tests {
         fs::remove_file(&destination).unwrap();
         fs::rename(&backup, &destination).unwrap();
         fs::remove_dir_all(&destination).unwrap();
+    }
+
+    #[test]
+    fn legacy_whisper_install_records_are_skipped_on_load() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        fs::create_dir_all(store.root()).unwrap();
+        fs::write(
+            store.root().join("installed.json"),
+            r#"{
+              "schema_version": 1,
+              "models": [
+                {
+                  "id": "cohere-model",
+                  "name": "Cohere",
+                  "version": "1.0.0",
+                  "task": "transcription",
+                  "engine": "cohere",
+                  "files": [],
+                  "installed_at_unix": 1
+                },
+                {
+                  "id": "whisper-old",
+                  "name": "Whisper Tiny",
+                  "version": "1.0.0",
+                  "task": "transcription",
+                  "engine": "whisper",
+                  "files": [],
+                  "installed_at_unix": 1
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+
+        let models = store.list().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].id, "cohere-model");
+        assert!(store.get("whisper-old").unwrap().is_none());
     }
 
     #[test]

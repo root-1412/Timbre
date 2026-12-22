@@ -11,8 +11,10 @@ npm install
 npm run tauri dev
 ```
 
-The first build compiles Tauri and takes a few minutes. Frontend tests run with
-`npm test`, and `npm run build` builds the Vite assets.
+The first build compiles Tauri and takes a few minutes; on Linux the
+`beforeDevCommand` wrapper builds CrispASR first and stages its runtime libraries
+next to the dev binary. Frontend tests run with `npm test`, and `npm run build`
+builds the Vite assets.
 
 ## Commands exposed to the UI
 
@@ -53,8 +55,9 @@ src/main.js                bootstrap
 src/app/                   state, router, shell, audio/format helpers
 src/app/views/             home, models, studio, mixer, editor, transcribe, projects, settings
 src/styles.css             dark studio theme
-src-tauri/src/main.rs      Tauri commands and platform orchestration
-src-tauri/                 Rust shell, build script, and Tauri config
+src-tauri/src/main.rs      Thin Tauri entry point, setup, and command registration
+src-tauri/src/commands/    Domain command modules (app, models, files, update, audio, transcription)
+src-tauri/src/             state, paths, media, platform modules, build script, Tauri config
 scripts/                   Linux/Windows build, staging, install, and verification scripts
 tests/                     Node frontend unit tests
 ```

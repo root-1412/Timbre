@@ -1,8 +1,22 @@
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Maximum number of decoded audio files kept in the cache.
 pub const MAX_DECODED_AUDIO_FILES: usize = 64;
+
+/// Directory holding decoded audio files under the app data root.
+pub fn decoded_audio_dir(data_root: &Path) -> PathBuf {
+    data_root.join("cache").join("audio")
+}
+
+/// Allocate a new `decoded-*.wav` path under the app data root.
+pub fn new_decoded_audio_path(data_root: &Path) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    decoded_audio_dir(data_root).join(format!("decoded-{nanos}.wav"))
+}
 
 fn is_decoded_audio(name: &str) -> bool {
     name.starts_with("decoded-") && name.ends_with(".wav") && !name.ends_with(".tmp.wav")
@@ -78,6 +92,17 @@ mod tests {
 
     fn epoch(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn decoded_audio_paths_match_the_pruned_layout() {
+        let root = Path::new("/tmp/timbre-test-root");
+        let directory = decoded_audio_dir(root);
+        assert_eq!(directory, root.join("cache").join("audio"));
+        let path = new_decoded_audio_path(root);
+        assert!(path.starts_with(&directory));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(is_decoded_audio(name), "{name}");
     }
 
     #[test]

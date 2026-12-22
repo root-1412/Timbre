@@ -93,8 +93,6 @@ pub enum Engine {
     Gguf,
     /// A Rust-native library (for example DeepFilterNet's libDF).
     Native,
-    /// whisper.cpp / whisper-rs.
-    Whisper,
     /// Cohere GGUF through the CrispASR runtime.
     Cohere,
 }
@@ -105,7 +103,6 @@ impl Engine {
             Engine::Onnx => "ONNX Runtime",
             Engine::Gguf => "audio.cpp (GGUF)",
             Engine::Native => "Rust native",
-            Engine::Whisper => "whisper.cpp",
             Engine::Cohere => "CrispASR (Cohere GGUF)",
         }
     }
@@ -117,7 +114,6 @@ impl fmt::Display for Engine {
             Engine::Onnx => "onnx",
             Engine::Gguf => "gguf",
             Engine::Native => "native",
-            Engine::Whisper => "whisper",
             Engine::Cohere => "cohere",
         })
     }
@@ -131,7 +127,6 @@ impl FromStr for Engine {
             "onnx" => Ok(Engine::Onnx),
             "gguf" => Ok(Engine::Gguf),
             "native" => Ok(Engine::Native),
-            "whisper" => Ok(Engine::Whisper),
             "cohere" => Ok(Engine::Cohere),
             other => Err(CatalogError::UnknownEngine(other.to_string())),
         }
@@ -244,7 +239,7 @@ pub enum CatalogError {
     UnsupportedSchema { found: u32, supported: u32 },
     #[error("unknown task `{0}` (try clean-media, music-4stem, denoise, transcription, text-prompt-separation)")]
     UnknownTask(String),
-    #[error("unknown engine `{0}` (try onnx, gguf, native, whisper, cohere)")]
+    #[error("unknown engine `{0}` (try onnx, gguf, native, cohere)")]
     UnknownEngine(String),
 }
 
@@ -331,7 +326,6 @@ mod tests {
             Engine::Onnx,
             Engine::Gguf,
             Engine::Native,
-            Engine::Whisper,
             Engine::Cohere,
         ] {
             let parsed: Engine = engine.to_string().parse().unwrap();
@@ -348,6 +342,10 @@ mod tests {
         assert!(matches!(
             "nope".parse::<Engine>(),
             Err(CatalogError::UnknownEngine(value)) if value == "nope"
+        ));
+        assert!(matches!(
+            "whisper".parse::<Engine>(),
+            Err(CatalogError::UnknownEngine(value)) if value == "whisper"
         ));
     }
 

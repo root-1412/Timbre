@@ -8,7 +8,8 @@ by the user, and suggested by the app based on the device it is running on.
 Nothing is uploaded: audio, video and model files stay on the machine.
 
 The offline-first spirit and the feature set continue the earlier Soundify
-project, which is archived under `safe to delete/` for reference.
+project, which is kept in the local `Soundify-Legacy-Archive/` reference snapshot
+(outside this repository).
 
 ## Status
 
@@ -107,7 +108,7 @@ signing-key setup, the release tool and manual commands.
 
 ## Run the Android app
 
-The Android shell is native **Kotlin + Jetpack Compose**. It needs JDK 21 and an
+The Android shell is native **Kotlin + Jetpack Compose**. It needs JDK 17 and an
 Android SDK (see `docs/android-build.md`).
 
 ```bash

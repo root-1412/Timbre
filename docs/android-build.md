@@ -7,7 +7,7 @@ SHA-256 verify → installed list.
 
 ## Toolchain
 
-- **JDK 21** (`mise use java@21`)
+- **JDK 17** (`mise use java@17`)
 - **Android SDK** at `~/Android/Sdk`
   - Build tools 35.0.0
   - Platform 35

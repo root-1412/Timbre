@@ -4,7 +4,8 @@
 //! the `timbre` CLI:
 //!
 //! - [`hardware`] probes the device locally so a fitting model can be suggested.
-//! - [`cache`] prunes decoded audio files from the cache directory.
+//! - [`cache`] owns decoded-audio cache paths and pruning.
+//! - [`media`] decodes input media through the external FFmpeg executable.
 //! - [`catalog`] describes the installable models (task, engine, files, license,
 //!   hardware requirements).
 //! - [`recommend`] ranks the catalog for a device and task.
@@ -20,6 +21,7 @@ pub mod cache;
 pub mod catalog;
 pub mod hardware;
 pub mod hash;
+pub mod media;
 
 mod atomic;
 pub mod modelstore;

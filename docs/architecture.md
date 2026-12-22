@@ -21,7 +21,7 @@
 | Desktop UI | **Tauri v2** + system webview + plain HTML/CSS/JS (Vite) |
 | Android UI | Native **Kotlin + Jetpack Compose** app (`apps/android`) |
 | Model runtime | **ONNX Runtime** (`ort`) first; CrispASR for Cohere transcription; libDF for DeepFilterNet; audio.cpp for GGUF |
-| Media decode/encode | Rust decoders (`symphonia`) for audio; **FFmpeg as an external executable** for video muxing/encoding |
+| Media decode/encode | WAV I/O in `timbre-engine`; **FFmpeg as an external executable** decodes input media |
 | Updates | `latest.json` on GitHub Releases + SHA-256 and Ed25519 signature verification against a build-pinned public key |
 | Persistence | JSON + app-owned directories (same spirit as the old app) |
 
@@ -63,6 +63,8 @@ desktop crate depends on it by path.
 | Module | Responsibility |
 |---|---|
 | `hardware` | Probe CPU/RAM/disk/features locally |
+| `cache` | Own decoded-audio cache paths and pruning |
+| `media` | Decode input media through the external FFmpeg executable |
 | `catalog` | Parse and query the model catalog |
 | `recommend` | Rank models for a device and task |
 | `modelstore` | SHA-256 verify, import, list, remove models |
@@ -72,6 +74,14 @@ The core has no Tauri dependency, so it is unit-tested on every platform and
 reused by the CLI, engine, release helper, and desktop shell. The Android app
 shares the catalog JSON and currently mirrors the catalog/recommendation flow
 in Kotlin.
+
+### Persistence names
+
+Timbre stores settings and models under the `Timbre` app-data directory and
+frontend preferences and projects under `timbre.*` storage keys. The earlier
+Soundify/Tafseel names are an intentional clean break: nothing is read from or
+migrated out of those old directories or keys. Legacy `?tab=installed` links
+continue to open Models.
 
 ## Data flow: model recommendation
 
