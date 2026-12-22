@@ -56,9 +56,9 @@ function verdictLabel(verdict) {
 
 function machineLine(hardware) {
   if (!hardware) return "Checking what this machine can run…";
-  return `${formatMb(hardware.total_ram_mb)} RAM · ${hardware.logical_cores} cores · ${formatMb(
-    hardware.free_disk_mb,
-  )} free`;
+  const disk =
+    hardware.free_disk_mb == null ? "disk space unknown" : `${formatMb(hardware.free_disk_mb)} free`;
+  return `${formatMb(hardware.total_ram_mb)} RAM · ${hardware.logical_cores} cores · ${disk}`;
 }
 
 function refreshDashboard() {

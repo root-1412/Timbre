@@ -46,7 +46,12 @@ pub(crate) fn decode_to_wav(
     channels: u32,
 ) -> Result<(), String> {
     if let Some(parent) = output.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        std::fs::create_dir_all(parent).map_err(|error| {
+            format!(
+                "could not create decode output folder `{}`: {error}",
+                parent.display()
+            )
+        })?;
     }
     let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
     let result = Command::new(&ffmpeg)
@@ -65,7 +70,9 @@ pub(crate) fn decode_to_wav(
         .arg("pcm_f32le")
         .arg(output)
         .output()
-        .map_err(|error| format!("could not run ffmpeg ({ffmpeg}): {error}"))?;
+        .map_err(|error| {
+            format!("could not run ffmpeg ({ffmpeg}) to decode `{input}`: {error}")
+        })?;
     if !result.status.success() {
         let stderr = String::from_utf8_lossy(&result.stderr);
         let detail = stderr.trim();
@@ -74,7 +81,10 @@ pub(crate) fn decode_to_wav(
         } else {
             detail
         };
-        return Err(format!("ffmpeg could not decode the input file: {detail}"));
+        return Err(format!(
+            "ffmpeg could not decode `{input}` to `{}`: {detail}",
+            output.display()
+        ));
     }
     Ok(())
 }

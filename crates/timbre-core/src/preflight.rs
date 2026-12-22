@@ -41,7 +41,7 @@ impl PreflightIssue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PreflightInput {
     pub required_disk_mb: u64,
-    pub free_disk_mb: u64,
+    pub free_disk_mb: Option<u64>,
     pub required_ram_mb: u64,
     pub available_ram_mb: u64,
 }
@@ -86,11 +86,15 @@ pub fn music_separation_ram_mb(duration_secs: f64) -> u64 {
 pub fn check(input: PreflightInput) -> Vec<PreflightIssue> {
     let mut issues = Vec::new();
 
-    if input.free_disk_mb < input.required_disk_mb {
-        issues.push(PreflightIssue::error(format!(
-            "Not enough free disk space: the job needs about {} MB and only {} MB is free.",
-            input.required_disk_mb, input.free_disk_mb
-        )));
+    match input.free_disk_mb {
+        Some(free_disk_mb) if free_disk_mb < input.required_disk_mb => {
+            issues.push(PreflightIssue::error(format!(
+                "Not enough free disk space: the job needs about {} MB and only {} MB is free.",
+                input.required_disk_mb, free_disk_mb
+            )));
+        }
+        Some(_) => {}
+        None => issues.push(unknown_disk_space_warning()),
     }
 
     if input.available_ram_mb < input.required_ram_mb {
@@ -115,6 +119,11 @@ pub fn unknown_duration_warning() -> PreflightIssue {
     )
 }
 
+/// A warning for systems whose free disk space could not be probed.
+pub fn unknown_disk_space_warning() -> PreflightIssue {
+    PreflightIssue::warning("Could not measure free disk space, so disk space was not checked.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -122,7 +131,7 @@ mod tests {
     fn input(disk: u64, free: u64, ram: u64, available: u64) -> PreflightInput {
         PreflightInput {
             required_disk_mb: disk,
-            free_disk_mb: free,
+            free_disk_mb: Some(free),
             required_ram_mb: ram,
             available_ram_mb: available,
         }
@@ -143,6 +152,17 @@ mod tests {
         assert!(issues[0].message.contains("2000"));
         assert!(issues[0].message.contains("500"));
         assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn unknown_disk_space_is_a_warning_not_an_error() {
+        let mut input = input(2_000, 0, 4_096, 8_000);
+        input.free_disk_mb = None;
+        let issues = check(input);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].severity, Severity::Warning);
+        assert!(issues[0].message.to_lowercase().contains("disk"));
+        assert!(!has_errors(&issues));
     }
 
     #[test]

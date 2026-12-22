@@ -40,6 +40,11 @@ pub enum ModelStoreError {
     NotInstalled(String),
     #[error("`{0}` is not a safe model path component")]
     InvalidPath(String),
+    #[error("{original}; rollback failed: {rollback}")]
+    RollbackFailed {
+        original: Box<ModelStoreError>,
+        rollback: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -244,8 +249,14 @@ impl ModelStore {
         index.models.push(installed.clone());
 
         transaction.backup_existing()?;
-        transaction.commit_staging()?;
-        self.save_index(&index)?;
+        if let Err(error) = transaction.commit_staging() {
+            let rollback = transaction.rollback();
+            return Err(combine_rollback_error(error.into(), rollback));
+        }
+        if let Err(error) = self.save_index(&index) {
+            let rollback = transaction.rollback();
+            return Err(combine_rollback_error(error, rollback));
+        }
         transaction.finish();
 
         Ok(installed)
@@ -377,6 +388,45 @@ impl ImportRollback {
             let _ = fs::remove_dir_all(&self.backup);
         }
     }
+
+    fn rollback_inner(&mut self) -> Vec<String> {
+        let mut failures = Vec::new();
+        if self.installed {
+            if let Err(error) = fs::remove_dir_all(&self.destination) {
+                failures.push(format!(
+                    "could not remove failed install `{}`: {error}",
+                    self.destination.display()
+                ));
+            }
+        }
+        if self.had_existing {
+            if let Err(error) = fs::rename(&self.backup, &self.destination) {
+                failures.push(format!(
+                    "could not restore previous install `{}`: {error}",
+                    self.destination.display()
+                ));
+            }
+        }
+        if self.staging.exists() {
+            if let Err(error) = fs::remove_dir_all(&self.staging) {
+                failures.push(format!(
+                    "could not remove staging `{}`: {error}",
+                    self.staging.display()
+                ));
+            }
+        }
+        failures
+    }
+
+    fn rollback(mut self) -> Result<(), String> {
+        let failures = self.rollback_inner();
+        self.finished = true;
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
+        }
+    }
 }
 
 impl Drop for ImportRollback {
@@ -384,13 +434,18 @@ impl Drop for ImportRollback {
         if self.finished {
             return;
         }
-        if self.installed {
-            let _ = fs::remove_dir_all(&self.destination);
-        }
-        if self.had_existing {
-            let _ = fs::rename(&self.backup, &self.destination);
-        }
-        let _ = fs::remove_dir_all(&self.staging);
+        let _ = self.rollback_inner();
+        self.finished = true;
+    }
+}
+
+fn combine_rollback_error(original: ModelStoreError, rollback: Result<(), String>) -> ModelStoreError {
+    match rollback {
+        Ok(()) => original,
+        Err(rollback) => ModelStoreError::RollbackFailed {
+            original: Box::new(original),
+            rollback,
+        },
     }
 }
 
@@ -758,6 +813,45 @@ mod tests {
         assert!(!store.root().join("escape").exists());
         assert!(!directory.path().join("escape").exists());
         assert!(!store.models_dir().join("a").exists());
+    }
+
+    #[test]
+    fn rollback_failure_is_reported_with_the_original_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let staging = directory.path().join(".staging-test");
+        let destination = directory.path().join("test-model");
+        let backup = directory.path().join(".previous-test");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("model.bin"), b"old").unwrap();
+        fs::write(&destination, b"new install is a file").unwrap();
+
+        let mut transaction =
+            ImportRollback::new(staging, destination.clone(), backup.clone());
+        transaction.had_existing = true;
+        transaction.installed = true;
+        let rollback_error = transaction.rollback().unwrap_err();
+        assert!(
+            rollback_error.contains("could not restore previous install"),
+            "{rollback_error}"
+        );
+        assert!(backup.exists(), "the backup should be preserved when restore fails");
+        assert!(destination.exists());
+
+        let combined = combine_rollback_error(
+            ModelStoreError::Io(io::Error::other("index save failed")),
+            Err(rollback_error.clone()),
+        );
+        match combined {
+            ModelStoreError::RollbackFailed { original, rollback } => {
+                assert!(original.to_string().contains("index save failed"));
+                assert!(rollback.contains("could not restore previous install"));
+            }
+            other => panic!("expected RollbackFailed, got {other}"),
+        }
+
+        fs::remove_file(&destination).unwrap();
+        fs::rename(&backup, &destination).unwrap();
+        fs::remove_dir_all(&destination).unwrap();
     }
 
     #[test]

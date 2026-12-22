@@ -132,11 +132,13 @@ fn evaluate_model(model: &ModelEntry, hardware: &HardwareProfile) -> Recommendat
         ));
     }
 
-    if hardware.free_disk_mb < requirements.min_free_disk_mb {
-        reasons.push(format!(
-            "needs at least {} MB free disk (this device has {})",
-            requirements.min_free_disk_mb, hardware.free_disk_mb
-        ));
+    if let Some(free_disk_mb) = hardware.free_disk_mb {
+        if free_disk_mb < requirements.min_free_disk_mb {
+            reasons.push(format!(
+                "needs at least {} MB free disk (this device has {})",
+                requirements.min_free_disk_mb, free_disk_mb
+            ));
+        }
     }
 
     if !reasons.is_empty() {
@@ -274,7 +276,7 @@ mod tests {
             logical_cores: 8,
             total_ram_mb,
             available_ram_mb,
-            free_disk_mb: 50_000,
+            free_disk_mb: Some(50_000),
             is_low_ram_device: false,
             cpu_features: CpuFeatures {
                 avx2: true,

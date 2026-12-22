@@ -77,7 +77,8 @@ pub struct HardwareProfile {
     pub logical_cores: usize,
     pub total_ram_mb: u64,
     pub available_ram_mb: u64,
-    pub free_disk_mb: u64,
+    /// Available space in the app data directory, or `None` when the probe fails.
+    pub free_disk_mb: Option<u64>,
     pub is_low_ram_device: bool,
     pub cpu_features: CpuFeatures,
 }
@@ -136,15 +137,19 @@ impl HardwareProfile {
 
     /// One-line human summary.
     pub fn summary(&self) -> String {
+        let disk = match self.free_disk_mb {
+            Some(free) => format!("{free} MB disk free"),
+            None => "disk space unknown".to_string(),
+        };
         format!(
-            "{} {}, {} physical / {} logical cores, {} MB RAM ({} MB free), {} MB disk free, {}",
+            "{} {}, {} physical / {} logical cores, {} MB RAM ({} MB free), {}, {}",
             self.os,
             self.arch,
             self.physical_cores,
             self.logical_cores,
             self.total_ram_mb,
             self.available_ram_mb,
-            self.free_disk_mb,
+            disk,
             self.cpu_features.summary()
         )
     }
@@ -162,7 +167,7 @@ pub fn current_platform_key() -> String {
     )
 }
 
-fn free_disk_mb() -> u64 {
+fn free_disk_mb() -> Option<u64> {
     let data_dir = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
     let app_dir = data_dir.join("Timbre");
     let probe = if app_dir.exists() {
@@ -170,7 +175,9 @@ fn free_disk_mb() -> u64 {
     } else {
         data_dir.as_path()
     };
-    fs2::available_space(probe).unwrap_or(0) / (1024 * 1024)
+    fs2::available_space(probe)
+        .ok()
+        .map(|bytes| bytes / (1024 * 1024))
 }
 
 fn current_os() -> &'static str {
@@ -239,7 +246,7 @@ mod tests {
             logical_cores: 4,
             total_ram_mb,
             available_ram_mb: 1024,
-            free_disk_mb: 10_000,
+            free_disk_mb: Some(10_000),
             is_low_ram_device: false,
             cpu_features: CpuFeatures::default(),
         };
@@ -267,6 +274,13 @@ mod tests {
     fn low_ram_flag() {
         assert!(test_profile(2048).is_low_ram_device);
         assert!(!test_profile(8192).is_low_ram_device);
+    }
+
+    #[test]
+    fn summary_reports_unknown_disk_space() {
+        let mut hw = test_profile(8192);
+        hw.free_disk_mb = None;
+        assert!(hw.summary().contains("disk space unknown"));
     }
 
     #[test]

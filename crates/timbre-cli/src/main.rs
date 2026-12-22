@@ -201,7 +201,10 @@ fn doctor(json: bool, task: Option<String>) -> Result<()> {
             ""
         }
     );
-    println!("  Disk       {} MB free", hardware.free_disk_mb);
+    match hardware.free_disk_mb {
+        Some(free) => println!("  Disk       {free} MB free"),
+        None => println!("  Disk       unknown"),
+    }
     println!("  Features   {}", hardware.cpu_features.summary());
     println!();
 
