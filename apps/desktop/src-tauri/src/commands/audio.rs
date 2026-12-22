@@ -236,7 +236,10 @@ pub(crate) async fn run_music_separation(
         let output_dir = create_run_output_dir(&app, "music-separations", &settings, &approved)?;
 
         let temporary = cache_audio_path();
-        decode_to_wav(&input_path, &temporary, 44_100, 2).map_err(|error| error.to_string())?;
+        if let Err(error) = decode_to_wav(&input_path, &temporary, 44_100, 2) {
+            let _ = std::fs::remove_file(&temporary);
+            return Err(error.to_string());
+        }
         let input = match read_wav(&temporary) {
             Ok(input) => input,
             Err(error) => {

@@ -157,7 +157,7 @@ fn validate_repository(repository: &str) -> Result<()> {
             })
     };
     ensure!(
-        valid(owner) && valid(name) && !name.contains('/'),
+        valid(owner) && valid(name),
         "repository `{repository}` must be in OWNER/REPO form"
     );
     Ok(())

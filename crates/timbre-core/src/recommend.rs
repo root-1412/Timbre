@@ -160,15 +160,25 @@ fn evaluate_model(model: &ModelEntry, hardware: &HardwareProfile) -> Recommendat
     }
 
     for feature in &requirements.cpu_features {
-        let available = match feature.as_str() {
-            "avx2" => hardware.cpu_features.avx2,
-            "avx512f" => hardware.cpu_features.avx512f,
-            "fma" => hardware.cpu_features.fma,
-            "neon" => hardware.cpu_features.neon,
-            _ => true,
-        };
-        if !available {
-            warnings.push(format!("CPU lacks {feature}; inference will be slower"));
+        match feature.as_str() {
+            "avx2" if !hardware.cpu_features.avx2 => {
+                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
+            }
+            "avx512f" if !hardware.cpu_features.avx512f => {
+                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
+            }
+            "fma" if !hardware.cpu_features.fma => {
+                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
+            }
+            "neon" if !hardware.cpu_features.neon => {
+                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
+            }
+            "avx2" | "avx512f" | "fma" | "neon" => {}
+            unknown => {
+                warnings.push(format!(
+                    "unknown CPU requirement `{unknown}` was not checked"
+                ));
+            }
         }
     }
 
@@ -347,6 +357,31 @@ mod tests {
             .expect("Cohere Transcribe 2 is in the catalog");
         assert!(larger.is_usable());
         assert_ne!(larger.verdict, Verdict::Recommended);
+    }
+
+    #[test]
+    fn unknown_cpu_feature_warns_instead_of_passing_silently() {
+        let mut catalog = ModelCatalog::builtin().unwrap();
+        let model = catalog
+            .models
+            .iter_mut()
+            .find(|model| model.id == "bandit-v2-int8")
+            .unwrap();
+        model.requirements.cpu_features.push("made-up-feature".into());
+
+        let results = Recommender::evaluate(&catalog, &device(8192, 6000), Task::CleanMedia);
+        let bandit = results
+            .iter()
+            .find(|recommendation| recommendation.model.id == "bandit-v2-int8")
+            .unwrap();
+        assert!(
+            bandit
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("made-up-feature")),
+            "{:?}",
+            bandit.warnings
+        );
     }
 
     #[test]

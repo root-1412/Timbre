@@ -13,7 +13,8 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use ort::session::Session;
 use ort::value::Tensor;
@@ -292,7 +293,8 @@ where
     Ok(())
 }
 
-const TEMP_STEM_NAMES: [&str; STEMS] = [".drums.f32", ".bass.f32", ".other.f32", ".vocals.f32"];
+const STEM_NAMES: [&str; STEMS] = ["drums", "bass", "other", "vocals"];
+static TEMP_RUN_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 const FINAL_BLOCK_FRAMES: usize = 4096;
 
 /// Overlap-adds fade-weighted chunk windows while only retaining the
@@ -401,8 +403,17 @@ struct TempStemFiles {
 
 impl TempStemFiles {
     fn new(directory: &Path) -> Self {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let sequence = TEMP_RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let prefix = format!(
+            ".timbre-stems-{}-{nanos}-{sequence}",
+            std::process::id()
+        );
         Self {
-            paths: TEMP_STEM_NAMES.map(|name| directory.join(name)),
+            paths: STEM_NAMES.map(|name| directory.join(format!("{prefix}-{name}.f32"))),
         }
     }
 
@@ -560,6 +571,16 @@ fn chunk_starts(length: usize, hop: usize) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn temp_stem_paths_are_unique_per_run() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = TempStemFiles::new(directory.path());
+        let second = TempStemFiles::new(directory.path());
+        for stem in 0..STEMS {
+            assert_ne!(first.paths()[stem], second.paths()[stem]);
+        }
+    }
 
     #[test]
     fn chunk_starts_cover_with_four_second_hop() {

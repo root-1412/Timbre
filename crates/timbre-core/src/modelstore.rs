@@ -335,20 +335,7 @@ fn stage_model_files(
             source.join(&file.name)
         };
         let temporary = staging.join(&file.name);
-        copy_and_verify(&input, &temporary, &file.sha256).map_err(|error| match error {
-            ModelStoreError::HashMismatch {
-                file,
-                expected,
-                actual,
-                ..
-            } => ModelStoreError::HashMismatch {
-                file,
-                model: model_id.to_string(),
-                expected,
-                actual,
-            },
-            other => other,
-        })?;
+        copy_and_verify(&input, &temporary, &file.sha256, model_id)?;
         installed_files.push(InstalledFile {
             name: file.name.clone(),
             path: destination.join(&file.name),
@@ -468,7 +455,7 @@ fn validate_path_component(value: &str) -> Result<(), ModelStoreError> {
         _ => false,
     };
     let has_separator = value.contains('/') || value.contains('\\') || value.contains('\0');
-    if !single_normal || components.next().is_some() || has_separator {
+    if !single_normal || has_separator {
         return Err(ModelStoreError::InvalidPath(value.to_string()));
     }
     Ok(())
@@ -478,6 +465,7 @@ fn copy_and_verify(
     source: &Path,
     destination: &Path,
     expected_sha256: &str,
+    model_id: &str,
 ) -> Result<(), ModelStoreError> {
     if let Err(error) = fs::copy(source, destination) {
         let _ = fs::remove_file(destination);
@@ -498,7 +486,7 @@ fn copy_and_verify(
                 .and_then(|name| name.to_str())
                 .unwrap_or_default()
                 .to_string(),
-            model: String::new(),
+            model: model_id.to_string(),
             expected: expected_sha256.to_string(),
             actual,
         });
@@ -773,11 +761,17 @@ mod tests {
         fs::create_dir(&staging).unwrap();
         let destination = staging.join("model.bin.tmp");
 
-        let error = copy_and_verify(&source, &destination, &sha256(b"expected")).unwrap_err();
+        let error =
+            copy_and_verify(&source, &destination, &sha256(b"expected"), "test-model")
+                .unwrap_err();
         match error {
             ModelStoreError::HashMismatch {
-                expected, actual, ..
+                model,
+                expected,
+                actual,
+                ..
             } => {
+                assert_eq!(model, "test-model");
                 assert_eq!(expected, sha256(b"expected"));
                 assert_eq!(actual, sha256(b"actual"));
             }
@@ -786,7 +780,7 @@ mod tests {
         assert!(!destination.exists());
         assert_eq!(fs::read_dir(&staging).unwrap().count(), 0);
 
-        copy_and_verify(&source, &destination, &sha256(b"actual")).unwrap();
+        copy_and_verify(&source, &destination, &sha256(b"actual"), "test-model").unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"actual");
     }
 

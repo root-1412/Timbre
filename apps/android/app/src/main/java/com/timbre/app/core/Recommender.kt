@@ -80,12 +80,11 @@ object Recommender {
             warnings += "close other apps: ${formatMb(hardware.availableRamMb)} free, ${formatMb(requirements.recommendedRamMb)} recommended"
         }
         requirements.cpuFeatures.forEach { feature ->
-            val available = when (feature) {
-                "avx2", "avx512f", "fma" -> false
-                "neon" -> hardware.neon
-                else -> true
+            when (feature) {
+                "avx2", "avx512f", "fma" -> warnings += "CPU lacks $feature; inference will be slower"
+                "neon" -> if (!hardware.neon) warnings += "CPU lacks $feature; inference will be slower"
+                else -> warnings += "unknown CPU requirement `$feature` was not checked"
             }
-            if (!available) warnings += "CPU lacks $feature; inference will be slower"
         }
         if (requirements.estimatedRtf >= 4f) {
             warnings += "slow on this device (about ${"%.1f".format(requirements.estimatedRtf)}x real time)"
