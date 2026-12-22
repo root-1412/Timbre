@@ -580,29 +580,54 @@ fn print_recommendation_line(recommendation: &Recommendation) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
     use super::*;
 
     #[test]
-    fn update_check_uses_the_supplied_platform_without_probing_hardware() {
-        let probed = Cell::new(false);
-        let platform = Some("android-arm64".to_string()).unwrap_or_else(|| {
-            probed.set(true);
-            current_platform_key()
-        });
-        assert_eq!(platform, "android-arm64");
-        assert!(!probed.get());
+    fn update_check_accepts_platform_and_public_key_arguments() {
+        let cli = Cli::try_parse_from([
+            "timbre",
+            "update",
+            "check",
+            "--manifest",
+            "https://example.test/latest.json",
+            "--platform",
+            "android-arm64",
+            "--public-key",
+            "abc",
+            "--json",
+        ])
+        .expect("the update check arguments should parse");
+
+        match cli.command {
+            Command::Update {
+                command:
+                    UpdateCommand::Check {
+                        platform,
+                        public_key,
+                        json,
+                        ..
+                    },
+            } => {
+                assert_eq!(platform.as_deref(), Some("android-arm64"));
+                assert_eq!(public_key.as_deref(), Some("abc"));
+                assert!(json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
     }
 
     #[test]
-    fn update_check_detects_the_platform_when_omitted() {
-        let probed = Cell::new(false);
-        let platform = None.unwrap_or_else(|| {
-            probed.set(true);
-            "linux-x86_64".to_string()
-        });
-        assert_eq!(platform, "linux-x86_64");
-        assert!(probed.get());
+    fn update_verify_rejects_manifest_and_sha256_together() {
+        let result = Cli::try_parse_from([
+            "timbre",
+            "update",
+            "verify",
+            "artifact.bin",
+            "--manifest",
+            "https://example.test/latest.json",
+            "--sha256",
+            "abc",
+        ]);
+        assert!(result.is_err());
     }
 }

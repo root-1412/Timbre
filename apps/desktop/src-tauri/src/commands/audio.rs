@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,39 @@ pub(crate) struct MixStem {
     pan: f32,
     mute: bool,
     offset_ms: f64,
+}
+
+fn create_run_output_dir(
+    app: &tauri::AppHandle,
+    subdir: &str,
+    settings: &TimbreSettings,
+    approved: &HashSet<PathBuf>,
+) -> Result<PathBuf, String> {
+    let output_dir = separation_output_dir(subdir, settings, approved)?;
+    std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
+    // The asset protocol only serves the app's own storage. A validated custom
+    // output folder is outside that scope, so grant just this run's folder.
+    app.asset_protocol_scope()
+        .allow_directory(&output_dir, false)
+        .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
+    Ok(output_dir)
+}
+
+fn emit_progress_throttled(
+    app: &tauri::AppHandle,
+    event: &str,
+    last_percent: &mut i32,
+    fraction: f32,
+    stage: &str,
+) {
+    let percent = (fraction * 100.0).round() as i32;
+    if percent != *last_percent {
+        *last_percent = percent;
+        let _ = app.emit(
+            event,
+            serde_json::json!({ "fraction": fraction, "stage": stage }),
+        );
+    }
 }
 
 /// Fail in a second instead of ten minutes into a separation.
@@ -141,14 +175,7 @@ pub(crate) async fn run_separation(
     let approved = state.approved_output_dirs();
     tauri::async_runtime::spawn_blocking(move || {
         let settings = TimbreSettings::load().unwrap_or_default();
-        let output_dir = separation_output_dir("separations", &settings, &approved)?;
-        std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
-        // The asset protocol only serves the app's own storage. A validated
-        // custom output folder is outside that scope, so grant just this run's
-        // folder.
-        app.asset_protocol_scope()
-            .allow_directory(&output_dir, false)
-            .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
+        let output_dir = create_run_output_dir(&app, "separations", &settings, &approved)?;
 
         let temporary = output_dir.join("input-48k.wav");
         if let Err(error) = decode_to_wav(&input_path, &temporary, 48_000, 2) {
@@ -167,14 +194,13 @@ pub(crate) async fn run_separation(
             &output_dir,
             &options,
             &mut |fraction, stage| {
-                let percent = (fraction * 100.0).round() as i32;
-                if percent != last_percent {
-                    last_percent = percent;
-                    let _ = app.emit(
-                        "separation-progress",
-                        serde_json::json!({ "fraction": fraction, "stage": stage }),
-                    );
-                }
+                emit_progress_throttled(
+                    &app,
+                    "separation-progress",
+                    &mut last_percent,
+                    fraction,
+                    stage,
+                );
             },
         );
         let _ = std::fs::remove_file(&temporary);
@@ -206,13 +232,7 @@ pub(crate) async fn run_music_separation(
     tauri::async_runtime::spawn_blocking(move || {
         let settings = TimbreSettings::load().unwrap_or_default();
         let threads = settings.effective_threads();
-        let output_dir = separation_output_dir("music-separations", &settings, &approved)?;
-        std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
-        // A custom output folder lives outside the asset protocol's static
-        // scope, so grant only the folder this run writes to.
-        app.asset_protocol_scope()
-            .allow_directory(&output_dir, false)
-            .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
+        let output_dir = create_run_output_dir(&app, "music-separations", &settings, &approved)?;
 
         let temporary = cache_audio_path();
         decode_to_wav(&input_path, &temporary, 44_100, 2)?;
@@ -246,14 +266,13 @@ pub(crate) async fn run_music_separation(
                     output_paths[3].as_path(),
                 ],
                 &mut |fraction, stage| {
-                    let percent = (fraction * 100.0).round() as i32;
-                    if percent != last_percent {
-                        last_percent = percent;
-                        let _ = app.emit(
-                            "music-separation-progress",
-                            serde_json::json!({ "fraction": fraction, "stage": stage }),
-                        );
-                    }
+                    emit_progress_throttled(
+                        &app,
+                        "music-separation-progress",
+                        &mut last_percent,
+                        fraction,
+                        stage,
+                    );
                 },
             )
             .map_err(|error| error.to_string())?;
@@ -285,9 +304,6 @@ pub(crate) async fn prepare_audio(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let cache_dir = cache_audio_dir();
         let output = cache_audio_path();
-        if let Some(parent) = output.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
         let temporary = output.with_extension("tmp.wav");
         if let Err(error) = decode_to_wav(&path, &temporary, 48_000, 2) {
             let _ = std::fs::remove_file(&temporary);

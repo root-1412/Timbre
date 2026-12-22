@@ -32,17 +32,11 @@ const HOP_SECONDS: f64 = 4.0;
 const STEMS: usize = 4;
 type StemSpectra = Vec<Vec<Vec<f32>>>;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct MusicSeparationOptions {
     /// Cooperative cancellation flag checked before each window and during
     /// the final pass.
     pub cancel: Option<Arc<AtomicBool>>,
-}
-
-impl Default for MusicSeparationOptions {
-    fn default() -> Self {
-        Self { cancel: None }
-    }
 }
 
 pub struct BsRoformerModel {

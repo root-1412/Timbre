@@ -94,12 +94,16 @@ impl UpdateManifest {
 
     /// Download and parse `latest.json`.
     pub fn fetch(url: &str) -> Result<Self, UpdateError> {
-        let response = ureq::get(url)
-            .timeout(std::time::Duration::from_secs(20))
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(20)))
+            .build();
+        let mut response = ureq::Agent::new_with_config(agent)
+            .get(url)
             .call()
             .map_err(|error| UpdateError::Http(error.to_string()))?;
         let body = response
-            .into_string()
+            .body_mut()
+            .read_to_string()
             .map_err(|error| UpdateError::Http(error.to_string()))?;
         Self::parse(&body)
     }
@@ -223,8 +227,11 @@ pub fn download_asset_with_limit(
         }
     }
 
-    let response = ureq::get(&asset.url)
-        .timeout(std::time::Duration::from_secs(300))
+    let config = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(300)))
+        .build();
+    let response = ureq::Agent::new_with_config(config)
+        .get(&asset.url)
         .call()
         .map_err(|error| UpdateError::Http(error.to_string()))?;
 
@@ -242,7 +249,10 @@ pub fn download_asset_with_limit(
 
     let result = (|| -> Result<(), UpdateError> {
         let mut file = std::fs::File::create(&temp)?;
-        let mut reader = response.into_reader().take(max_bytes.saturating_add(1));
+        let mut reader = response
+            .into_body()
+            .into_reader()
+            .take(max_bytes.saturating_add(1));
         let written = std::io::copy(&mut reader, &mut file)?;
         file.sync_all()?;
         drop(file);
