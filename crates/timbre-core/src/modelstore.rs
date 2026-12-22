@@ -217,48 +217,16 @@ impl ModelStore {
             nanos,
             std::process::id()
         ));
+        let backup = models_dir.join(format!(".previous-{}-{}", entry.id, nanos));
+        let mut transaction = ImportRollback::new(staging, destination.clone(), backup);
 
-        let staged = (|| -> Result<Vec<InstalledFile>, ModelStoreError> {
-            fs::create_dir_all(&staging)?;
-            let mut installed_files = Vec::new();
-            for file in &matched {
-                let source = if path.is_file() {
-                    path.to_path_buf()
-                } else {
-                    path.join(&file.name)
-                };
-                let temporary = staging.join(&file.name);
-                copy_and_verify(&source, &temporary, &file.sha256).map_err(
-                    |error| match error {
-                        ModelStoreError::HashMismatch {
-                            file,
-                            expected,
-                            actual,
-                            ..
-                        } => ModelStoreError::HashMismatch {
-                            file,
-                            model: entry.id.clone(),
-                            expected,
-                            actual,
-                        },
-                        other => other,
-                    },
-                )?;
-                installed_files.push(InstalledFile {
-                    name: file.name.clone(),
-                    path: destination.join(&file.name),
-                    sha256: file.sha256.clone(),
-                });
-            }
-            Ok(installed_files)
-        })();
-        let installed_files = match staged {
-            Ok(files) => files,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(error);
-            }
-        };
+        let installed_files = stage_model_files(
+            path,
+            &matched,
+            &transaction.staging,
+            &transaction.destination,
+            &entry.id,
+        )?;
 
         let installed = InstalledModel {
             id: entry.id.clone(),
@@ -270,49 +238,15 @@ impl ModelStore {
             installed_at_unix: unix_now(),
         };
 
-        let mut index = match self.load_index() {
-            Ok(index) => index,
-            Err(error) => {
-                let _ = fs::remove_dir_all(&staging);
-                return Err(error);
-            }
-        };
+        let mut index = self.load_index()?;
         index.schema_version = 1;
         index.models.retain(|model| model.id != installed.id);
         index.models.push(installed.clone());
 
-        let backup = models_dir.join(format!(".previous-{}-{}", entry.id, nanos));
-        let had_existing = destination.exists();
-        if had_existing {
-            match fs::rename(&destination, &backup) {
-                Ok(()) => {}
-                Err(error) => {
-                    let _ = fs::remove_dir_all(&staging);
-                    return Err(error.into());
-                }
-            }
-        }
-
-        if let Err(error) = fs::rename(&staging, &destination) {
-            let _ = fs::remove_dir_all(&staging);
-            if had_existing {
-                let _ = fs::rename(&backup, &destination);
-            }
-            return Err(error.into());
-        }
-
-        if let Err(error) = self.save_index(&index) {
-            let _ = fs::remove_dir_all(&destination);
-            if had_existing {
-                let _ = fs::rename(&backup, &destination);
-            }
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
-
-        if had_existing {
-            let _ = fs::remove_dir_all(&backup);
-        }
+        transaction.backup_existing()?;
+        transaction.commit_staging()?;
+        self.save_index(&index)?;
+        transaction.finish();
 
         Ok(installed)
     }
@@ -358,6 +292,105 @@ impl ModelStore {
         let json = serde_json::to_string_pretty(index)?;
         crate::atomic::write_file_atomic(&self.index_path(), json)?;
         Ok(())
+    }
+}
+
+/// Copy the verified source files into the staging directory.
+fn stage_model_files(
+    source: &Path,
+    matched: &[ModelFile],
+    staging: &Path,
+    destination: &Path,
+    model_id: &str,
+) -> Result<Vec<InstalledFile>, ModelStoreError> {
+    fs::create_dir_all(staging)?;
+    let mut installed_files = Vec::with_capacity(matched.len());
+    for file in matched {
+        let input = if source.is_file() {
+            source.to_path_buf()
+        } else {
+            source.join(&file.name)
+        };
+        let temporary = staging.join(&file.name);
+        copy_and_verify(&input, &temporary, &file.sha256).map_err(|error| match error {
+            ModelStoreError::HashMismatch {
+                file,
+                expected,
+                actual,
+                ..
+            } => ModelStoreError::HashMismatch {
+                file,
+                model: model_id.to_string(),
+                expected,
+                actual,
+            },
+            other => other,
+        })?;
+        installed_files.push(InstalledFile {
+            name: file.name.clone(),
+            path: destination.join(&file.name),
+            sha256: file.sha256.clone(),
+        });
+    }
+    Ok(installed_files)
+}
+
+/// Remove staging and roll back a half-committed import unless finished.
+struct ImportRollback {
+    staging: PathBuf,
+    destination: PathBuf,
+    backup: PathBuf,
+    had_existing: bool,
+    installed: bool,
+    finished: bool,
+}
+
+impl ImportRollback {
+    fn new(staging: PathBuf, destination: PathBuf, backup: PathBuf) -> Self {
+        Self {
+            staging,
+            destination,
+            backup,
+            had_existing: false,
+            installed: false,
+            finished: false,
+        }
+    }
+
+    fn backup_existing(&mut self) -> io::Result<()> {
+        if self.destination.exists() {
+            fs::rename(&self.destination, &self.backup)?;
+            self.had_existing = true;
+        }
+        Ok(())
+    }
+
+    fn commit_staging(&mut self) -> io::Result<()> {
+        fs::rename(&self.staging, &self.destination)?;
+        self.installed = true;
+        Ok(())
+    }
+
+    fn finish(mut self) {
+        self.finished = true;
+        if self.had_existing {
+            let _ = fs::remove_dir_all(&self.backup);
+        }
+    }
+}
+
+impl Drop for ImportRollback {
+    fn drop(&mut self) {
+        if self.finished {
+            return;
+        }
+        if self.installed {
+            let _ = fs::remove_dir_all(&self.destination);
+        }
+        if self.had_existing {
+            let _ = fs::rename(&self.backup, &self.destination);
+        }
+        let _ = fs::remove_dir_all(&self.staging);
     }
 }
 
