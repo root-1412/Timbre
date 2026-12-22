@@ -246,10 +246,7 @@ pub fn download_asset_with_limit(
 
         verify_asset(&temp, asset)?;
 
-        if std::fs::rename(&temp, destination).is_err() {
-            let _ = std::fs::remove_file(destination);
-            std::fs::rename(&temp, destination)?;
-        }
+        crate::atomic::replace_file(&temp, destination)?;
         Ok(())
     })();
 
@@ -259,12 +256,7 @@ pub fn download_asset_with_limit(
     result
 }
 
-/// Download an update artifact to `destination` and verify it before exposing
-/// the file at its final path.
-///
-/// The response is streamed to a sibling `.part` file so a failed or tampered
-/// download never replaces an existing artifact. A `size_bytes` value of `0`
-/// or `None` means the manifest did not declare a size.
+/// Download `asset` to `destination` using the default 512 MB limit.
 pub fn download_asset(asset: &UpdateAsset, destination: &Path) -> Result<(), UpdateError> {
     download_asset_with_limit(asset, destination, MAX_UPDATE_DOWNLOAD_BYTES)
 }

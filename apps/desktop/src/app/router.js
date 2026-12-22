@@ -1,4 +1,4 @@
-import { applyAppearance, state } from "./state.js";
+import { applyAppearance, queryParam, state } from "./state.js";
 import { nextTab, parseTab, TABS } from "./nav.js";
 import { THEMES, writeSetting, STORAGE } from "./themes.js";
 
@@ -112,11 +112,7 @@ export function cycleTheme() {
 }
 
 function tabFromUrl() {
-  try {
-    return parseTab(new URLSearchParams(window.location.search).get("tab"));
-  } catch {
-    return "home";
-  }
+  return parseTab(queryParam("tab"));
 }
 
 function isTyping(target) {
@@ -128,7 +124,7 @@ function isTyping(target) {
 
 export function setupRouter() {
   const queryTab = tabFromUrl();
-  if (new URLSearchParams(window.location.search).has("tab")) state.tab = queryTab;
+  if (queryParam("tab") !== null) state.tab = queryTab;
   syncNav();
 
   document.getElementById("back-button")?.addEventListener("click", () => {

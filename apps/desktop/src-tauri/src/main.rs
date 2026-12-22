@@ -708,27 +708,9 @@ async fn run_separation(
             .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
 
         let temporary = output_dir.join("input-48k.wav");
-        let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-        let status = std::process::Command::new(&ffmpeg)
-            .arg("-y")
-            .arg("-hide_banner")
-            .arg("-loglevel")
-            .arg("error")
-            .arg("-i")
-            .arg(&input_path)
-            .arg("-vn")
-            .arg("-ac")
-            .arg("2")
-            .arg("-ar")
-            .arg("48000")
-            .arg("-c:a")
-            .arg("pcm_f32le")
-            .arg(&temporary)
-            .status()
-            .map_err(|error| format!("could not run ffmpeg ({ffmpeg}): {error}"))?;
-        if !status.success() {
+        if let Err(error) = decode_to_wav(&input_path, &temporary, 48_000, 2) {
             let _ = std::fs::remove_file(&temporary);
-            return Err("ffmpeg could not decode the input file".to_string());
+            return Err(error);
         }
 
         let mut last_percent = -1i32;
@@ -801,7 +783,6 @@ async fn run_music_separation(
         let mut model = BsRoformerModel::load(Path::new(&model_path), threads)
             .map_err(|error| error.to_string())?;
         let options = MusicSeparationOptions {
-            threads,
             cancel: None,
             ..MusicSeparationOptions::default()
         };
@@ -891,33 +872,9 @@ async fn prepare_audio(path: String) -> Result<String, String> {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
         let temporary = output.with_extension("tmp.wav");
-        let ffmpeg = std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string());
-        let status = match std::process::Command::new(&ffmpeg)
-            .arg("-y")
-            .arg("-hide_banner")
-            .arg("-loglevel")
-            .arg("error")
-            .arg("-i")
-            .arg(&path)
-            .arg("-vn")
-            .arg("-ac")
-            .arg("2")
-            .arg("-ar")
-            .arg("48000")
-            .arg("-c:a")
-            .arg("pcm_f32le")
-            .arg(&temporary)
-            .status()
-        {
-            Ok(status) => status,
-            Err(error) => {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(format!("could not run ffmpeg ({ffmpeg}): {error}"));
-            }
-        };
-        if !status.success() {
+        if let Err(error) = decode_to_wav(&path, &temporary, 48_000, 2) {
             let _ = std::fs::remove_file(&temporary);
-            return Err("ffmpeg could not decode the input file".to_string());
+            return Err(error);
         }
         if let Err(error) = std::fs::rename(&temporary, &output) {
             let _ = std::fs::remove_file(&temporary);
@@ -1077,7 +1034,6 @@ async fn transcribe_audio(
 
         emit_transcription_progress(&app, 0.15, STAGE_TRANSCRIBING);
         let options = timbre_asr::TranscribeOptions {
-            threads,
             // A blank language means "let the model decide", like `None`.
             language: language
                 .map(|value| value.trim().to_string())

@@ -53,19 +53,11 @@ export function formatTimestamp(seconds) {
   return hours > 0 ? `${pad(hours)}:${pad(mins)}:${tail}` : `${pad(mins)}:${tail}`;
 }
 
-/**
- * The segments of a transcript, as a list.
- *
- * A missing or malformed result yields an empty list instead of throwing.
- */
 export function segmentsOf(result) {
   const segments = result?.segments;
   return Array.isArray(segments) ? segments : [];
 }
 
-/**
- * Render segments as SubRip (`.srt`) subtitles.
- */
 export function toSrt(segments) {
   let out = "";
   segmentsOf({ segments }).forEach((segment, index) => {
@@ -75,9 +67,6 @@ export function toSrt(segments) {
   return out;
 }
 
-/**
- * Render segments as WebVTT (`.vtt`) subtitles.
- */
 export function toVtt(segments) {
   let out = "WEBVTT\n\n";
   for (const segment of segmentsOf({ segments })) {
@@ -86,18 +75,12 @@ export function toVtt(segments) {
   return out;
 }
 
-/**
- * Join the segment text into a plain transcript, one line per segment.
- */
 export function plainText(segments) {
   return segmentsOf({ segments })
     .map((segment) => segmentText(segment))
     .join("\n");
 }
 
-/**
- * The display name of a language code.
- */
 export function languageLabel(code) {
   const value = String(code ?? "").trim();
   if (!value) return "Unknown";

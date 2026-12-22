@@ -28,12 +28,6 @@ const CUE_BREAK_PUNCTUATION: [char; 6] = ['.', '?', '!', '؟', '،', ','];
 /// Options for a single transcription run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TranscribeOptions {
-    /// Worker threads for the transcription.
-    ///
-    /// The CrispASR session fixes its thread pool when the model is opened, so
-    /// this is advisory: pass the same value that was given to
-    /// [`TranscribeModel::load`]. `0` means "no preference".
-    pub threads: usize,
     /// Requested language as an ISO 639-1 code (`"ar"` for Arabic).
     ///
     /// `None` or `"auto"` lets the model decide, which is the default mode of

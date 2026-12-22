@@ -7,7 +7,7 @@ use timbre_core::catalog::Task;
 use timbre_core::modelstore::ModelStore;
 use timbre_core::recommend::{Recommendation, Recommender};
 use timbre_core::update::{UpdateManifest, verify_asset};
-use timbre_core::{HardwareProfile, ModelCatalog, ModelEntry};
+use timbre_core::{HardwareProfile, ModelCatalog, ModelEntry, current_platform_key};
 use timbre_engine::{SeparationOptions, separate_file};
 
 #[derive(Parser, Debug)]
@@ -351,10 +351,6 @@ fn models(command: ModelsCommand) -> Result<()> {
     }
 }
 
-fn resolve_update_platform(platform: Option<String>, detect: impl FnOnce() -> String) -> String {
-    platform.unwrap_or_else(detect)
-}
-
 fn update(command: UpdateCommand) -> Result<()> {
     match command {
         UpdateCommand::Check {
@@ -365,8 +361,7 @@ fn update(command: UpdateCommand) -> Result<()> {
         } => {
             let manifest = UpdateManifest::fetch(&manifest)
                 .with_context(|| format!("could not fetch {manifest}"))?;
-            let platform =
-                resolve_update_platform(platform, || HardwareProfile::detect().platform_key());
+            let platform = platform.unwrap_or_else(current_platform_key);
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
             let newer = manifest.is_newer_than(&current).with_context(|| {
                 format!(
@@ -532,9 +527,9 @@ mod tests {
     #[test]
     fn update_check_uses_the_supplied_platform_without_probing_hardware() {
         let probed = Cell::new(false);
-        let platform = resolve_update_platform(Some("android-arm64".to_string()), || {
+        let platform = Some("android-arm64".to_string()).unwrap_or_else(|| {
             probed.set(true);
-            "linux-x86_64".to_string()
+            current_platform_key()
         });
         assert_eq!(platform, "android-arm64");
         assert!(!probed.get());
@@ -543,7 +538,7 @@ mod tests {
     #[test]
     fn update_check_detects_the_platform_when_omitted() {
         let probed = Cell::new(false);
-        let platform = resolve_update_platform(None, || {
+        let platform = None.unwrap_or_else(|| {
             probed.set(true);
             "linux-x86_64".to_string()
         });

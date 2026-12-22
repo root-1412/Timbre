@@ -2,12 +2,11 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 
+import { AUDIO_EXTENSIONS } from "../audio.js";
 import { button, h, toast } from "../dom.js";
 import { baseName } from "../format.js";
 import { saveProject } from "../projects.js";
 import { setTab } from "../router.js";
-
-const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "aac", "mp4", "mkv", "mov", "webm"];
 
 const MODES = {
   clean: {
@@ -145,7 +144,6 @@ function updateStatus() {
 
 function renderResult() {
   const studio = activeState.studio;
-  if (!MODES[studio.mode]) studio.mode = "clean";
   const config = modeConfig(studio);
   const key = resultKey(studio.result, studio.mode);
   if (key === renderedResultKey) return;
@@ -213,7 +211,6 @@ export function renderStudio() {
   if (!refs || !activeState) return;
 
   const studio = activeState.studio;
-  if (!MODES[studio.mode]) studio.mode = "clean";
   const config = modeConfig(studio);
   refs.eyebrow.textContent = config.eyebrow;
   refs.description.textContent = config.description;

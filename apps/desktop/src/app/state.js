@@ -18,12 +18,8 @@ function prefersLight() {
   }
 }
 
-function query(name) {
-  try {
-    return new URLSearchParams(window.location.search).get(name);
-  } catch {
-    return null;
-  }
+export function queryParam(name) {
+  return new URLSearchParams(window.location.search).get(name);
 }
 
 function accentInk(hex) {
@@ -41,15 +37,15 @@ const RADII = ["soft", "round"];
 const MOTIONS = ["full", "reduced"];
 const FONT_SCALES = ["90", "100", "110"];
 
-const initialTheme = query("theme");
-const initialAccent = query("accent");
-const initialDensity = query("density");
-const initialRadius = query("radius");
-const initialMotion = query("motion");
-const initialFontScale = query("fontScale");
-const initialInput = query("input");
-const autorun = query("autorun") === "1";
-const initialStudioMode = query("mode") === "music" ? "music" : "clean";
+const initialTheme = queryParam("theme");
+const initialAccent = queryParam("accent");
+const initialDensity = queryParam("density");
+const initialRadius = queryParam("radius");
+const initialMotion = queryParam("motion");
+const initialFontScale = queryParam("fontScale");
+const initialInput = queryParam("input");
+const autorun = queryParam("autorun") === "1";
+const initialStudioMode = queryParam("mode") === "music" ? "music" : "clean";
 
 export const state = {
   tab: parseTab(readSetting(STORAGE.tab, "home")),

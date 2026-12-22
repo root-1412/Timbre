@@ -28,6 +28,20 @@ export function chip(text, tone = "neutral") {
   return h("span", { class: `chip ${tone}` }, text);
 }
 
+export function slider({ min, max, step, value, label, onInput }) {
+  const input = h("input", {
+    type: "range",
+    min: String(min),
+    max: String(max),
+    step: String(step),
+    value: String(value),
+    "aria-label": label,
+  });
+  input.value = String(value);
+  input.addEventListener("input", () => onInput(Number(input.value)));
+  return input;
+}
+
 let toastTimer = null;
 
 export function retryDashboard() {

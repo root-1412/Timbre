@@ -1,10 +1,12 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import {
+  AUDIO_EXTENSIONS,
   buildMixExportStems,
   clamp,
   dbToGain,
+  decodeFile,
   effectiveMute,
   formatDuration,
   MIX_GAIN_MAX,
@@ -15,12 +17,11 @@ import {
   MIX_PAN_MIN,
   mixDurationSeconds,
 } from "../audio.js";
-import { button, h, toast } from "../dom.js";
+import { button, h, slider, toast } from "../dom.js";
 import { baseName } from "../format.js";
 import { saveProject } from "../projects.js";
 import { state } from "../state.js";
 
-const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "aac", "mp4", "mkv", "mov", "webm"];
 const MAX_STEMS = 8;
 
 function emptyMix() {
@@ -61,14 +62,6 @@ async function ensureContext() {
   }
   if (ctx.state === "suspended") await ctx.resume();
   return ctx;
-}
-
-async function decodeFile(decodedPath) {
-  const audioContext = await ensureContext();
-  const response = await fetch(convertFileSrc(decodedPath));
-  if (!response.ok) throw new Error(`could not read the decoded audio (${response.status})`);
-  const data = await response.arrayBuffer();
-  return audioContext.decodeAudioData(data);
 }
 
 function durationSeconds() {
@@ -420,7 +413,7 @@ async function importStem(sourcePath, overrides = {}) {
     const decoded = await invoke("prepare_audio", { path: sourcePath });
     if (!mix.stems.includes(stem)) return;
     stem.decodedPath = decoded;
-    stem.buffer = await decodeFile(decoded);
+    stem.buffer = await decodeFile(decoded, await ensureContext());
     stem.loading = false;
   } catch (error) {
     stem.error = String(error);
@@ -531,20 +524,6 @@ async function loadProject(project) {
     await importStem(spec.sourcePath, spec);
   }
   updateTransport();
-}
-
-function slider({ min, max, step, value, label, onInput }) {
-  const input = h("input", {
-    type: "range",
-    min: String(min),
-    max: String(max),
-    step: String(step),
-    value: String(value),
-    "aria-label": label,
-  });
-  input.value = String(value);
-  input.addEventListener("input", () => onInput(Number(input.value)));
-  return input;
 }
 
 function build() {

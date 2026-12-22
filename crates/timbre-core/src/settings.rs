@@ -49,19 +49,9 @@ impl TimbreSettings {
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
         let json = serde_json::to_string_pretty(self)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        let temp = path.with_extension("json.tmp");
-        fs::write(&temp, json)?;
-        if fs::rename(&temp, path).is_err() {
-            let _ = fs::remove_file(path);
-            fs::rename(&temp, path)?;
-        }
-        Ok(())
+        crate::atomic::write_file_atomic(path, json)
     }
 
     /// Resolve the stored thread count. `0` means automatic (4 threads).

@@ -1,5 +1,17 @@
 // Small, framework-free audio helpers shared by the Mixer and Editor views.
-// Kept pure so they can be unit-tested without a browser or Web Audio.
+// Kept pure so they can be unit-tested without a browser or Web Audio, except
+// `decodeFile`, which fetches and decodes audio through a supplied context.
+
+import { convertFileSrc } from "@tauri-apps/api/core";
+
+export const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "aac", "mp4", "mkv", "mov", "webm"];
+
+export async function decodeFile(decodedPath, audioContext) {
+  const response = await fetch(convertFileSrc(decodedPath));
+  if (!response.ok) throw new Error(`could not read the decoded audio (${response.status})`);
+  const data = await response.arrayBuffer();
+  return audioContext.decodeAudioData(data);
+}
 
 export function clamp(value, min, max) {
   const number = Number(value);

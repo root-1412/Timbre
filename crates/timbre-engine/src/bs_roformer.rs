@@ -34,8 +34,6 @@ type StemSpectra = Vec<Vec<Vec<f32>>>;
 
 #[derive(Debug, Clone)]
 pub struct MusicSeparationOptions {
-    pub threads: usize,
-    pub chunk_seconds: f64,
     pub hop_seconds: f64,
     /// Cooperative cancellation flag checked before each window and during
     /// the final pass.
@@ -45,8 +43,6 @@ pub struct MusicSeparationOptions {
 impl Default for MusicSeparationOptions {
     fn default() -> Self {
         Self {
-            threads: 4,
-            chunk_seconds: CHUNK_SECONDS,
             hop_seconds: HOP_SECONDS,
             cancel: None,
         }
@@ -100,11 +96,8 @@ impl BsRoformerModel {
             bail!("audio input is empty");
         }
 
-        let chunk_samples = (options.chunk_seconds * MUSIC_SAMPLE_RATE as f64).round() as usize;
+        let chunk_samples = (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
         let hop_samples = (options.hop_seconds * MUSIC_SAMPLE_RATE as f64).round() as usize;
-        if chunk_samples != 352_800 {
-            bail!("BS-RoFormer requires an 8-second chunk");
-        }
         if hop_samples == 0 || hop_samples >= chunk_samples {
             bail!("music overlap must be smaller than the chunk size");
         }

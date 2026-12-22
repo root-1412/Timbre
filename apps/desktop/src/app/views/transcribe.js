@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
+import { AUDIO_EXTENSIONS } from "../audio.js";
 import { button, h, toast } from "../dom.js";
 import { baseName } from "../format.js";
 import { setTab } from "../router.js";
@@ -13,8 +14,6 @@ import {
   toSrt,
   toVtt,
 } from "../transcript.js";
-
-const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "aac", "mp4", "mkv", "mov", "webm"];
 
 const LANGUAGES = [
   { id: "auto", label: "Auto detect" },
@@ -32,18 +31,12 @@ let refs = null;
 let progressListening = false;
 let lastRenderedResult = null;
 
-/**
- * The installed models that the Cohere runtime can transcribe with.
- */
 export function transcriptionModels(appState) {
   return (appState?.installed ?? []).filter(
     (model) => model.task === "transcription" && TRANSCRIPTION_ENGINES.has(model.engine),
   );
 }
 
-/**
- * The file name the exports are based on, without its extension.
- */
 function exportStem() {
   const name = baseName(activeState?.transcribe?.inputPath ?? "");
   const stem = name.replace(/\.[^.]+$/, "");
@@ -235,9 +228,6 @@ function renderResult() {
   refs.result.replaceChildren(...children);
 }
 
-/**
- * Sync the whole view with the state.
- */
 export function renderTranscribe() {
   if (!refs || !activeState) return;
   const transcribe = activeState.transcribe;
@@ -270,18 +260,6 @@ export function renderTranscribe() {
 
 export function render(container, appState) {
   activeState = appState;
-  if (!activeState.transcribe) {
-    activeState.transcribe = {
-      inputPath: null,
-      inputName: null,
-      modelId: null,
-      language: "auto",
-      running: false,
-      stage: "",
-      progress: 0,
-      result: null,
-    };
-  }
 
   if (!refs || !container.contains(refs.root)) {
     container.replaceChildren(build());

@@ -1,14 +1,21 @@
-import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import { createAsyncGuard } from "../async.js";
-import { clamp, dbToGain, formatDuration, monoPeaks, trimRegion } from "../audio.js";
-import { button, h, toast } from "../dom.js";
+import {
+  AUDIO_EXTENSIONS,
+  clamp,
+  dbToGain,
+  decodeFile,
+  formatDuration,
+  monoPeaks,
+  trimRegion,
+} from "../audio.js";
+import { button, h, slider, toast } from "../dom.js";
 import { baseName } from "../format.js";
 import { saveProject } from "../projects.js";
 import { state } from "../state.js";
 
-const AUDIO_EXTENSIONS = ["wav", "flac", "mp3", "m4a", "aac", "mp4", "mkv", "mov", "webm"];
 const GAIN_MIN = -24;
 const GAIN_MAX = 24;
 const CANVAS_HEIGHT = 168;
@@ -63,14 +70,6 @@ async function ensureContext() {
   }
   if (ctx.state === "suspended") await ctx.resume();
   return ctx;
-}
-
-async function decodeFile(decodedPath) {
-  const audioContext = await ensureContext();
-  const response = await fetch(convertFileSrc(decodedPath));
-  if (!response.ok) throw new Error(`could not read the decoded audio (${response.status})`);
-  const data = await response.arrayBuffer();
-  return audioContext.decodeAudioData(data);
 }
 
 function cancelTick() {
@@ -311,7 +310,7 @@ async function importFile(path) {
 
   let buffer;
   try {
-    buffer = await decodeFile(decoded);
+    buffer = await decodeFile(decoded, await ensureContext());
   } catch (error) {
     if (current()) toast(`${editor.name}: ${String(error)}`, "error");
     return false;
@@ -435,20 +434,6 @@ async function loadProject(project) {
   if (refs) refs.nameInput.value = project.name;
   syncTrimControls();
   drawWaveform();
-}
-
-function slider({ min, max, step, value, label, onInput }) {
-  const input = h("input", {
-    type: "range",
-    min: String(min),
-    max: String(max),
-    step: String(step),
-    value: String(value),
-    "aria-label": label,
-  });
-  input.value = String(value);
-  input.addEventListener("input", () => onInput(Number(input.value)));
-  return input;
 }
 
 function build() {

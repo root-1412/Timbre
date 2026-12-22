@@ -366,11 +366,8 @@ impl ModelStore {
     }
 
     fn save_index(&self, index: &InstalledIndex) -> Result<(), ModelStoreError> {
-        fs::create_dir_all(&self.root)?;
         let json = serde_json::to_string_pretty(index)?;
-        let temporary = self.root.join(".installed.json.tmp");
-        fs::write(&temporary, json)?;
-        fs::rename(temporary, self.index_path())?;
+        crate::atomic::write_file_atomic(&self.index_path(), json)?;
         Ok(())
     }
 }
@@ -657,7 +654,7 @@ mod tests {
         fs::write(&source, b"version one").unwrap();
         let installed = store.import(&source, &v1).unwrap();
 
-        let blocker = store.root().join(".installed.json.tmp");
+        let blocker = store.root().join("installed.json.tmp");
         fs::create_dir(&blocker).unwrap();
 
         let v2 = {

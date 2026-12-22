@@ -18,6 +18,8 @@
 pub mod cache;
 pub mod catalog;
 pub mod hardware;
+
+mod atomic;
 pub mod modelstore;
 pub mod preflight;
 pub mod recommend;

@@ -4,22 +4,18 @@ import { toast } from "./app/dom.js";
 import { isDashboardFresh } from "./app/dashboard.js";
 import { preloadViews, renderCurrentView, setupRouter } from "./app/router.js";
 import { renderShell, checkForUpdates } from "./app/shell.js";
-import { applyAppearance, state } from "./app/state.js";
+import { applyAppearance, queryParam, state } from "./app/state.js";
 
 function exposeDebug() {
-  try {
-    if (new URLSearchParams(window.location.search).get("debug") !== "1") return;
-    window.__timbre = {
-      state,
-      marks: performance.getEntriesByType("mark"),
-    };
-    const marks = Object.fromEntries(
-      performance.getEntriesByType("mark").map((mark) => [mark.name, mark.startTime]),
-    );
-    console.debug("Timbre timings", marks);
-  } catch {
-    // Debug helpers are optional.
-  }
+  if (queryParam("debug") !== "1") return;
+  window.__timbre = {
+    state,
+    marks: performance.getEntriesByType("mark"),
+  };
+  const marks = Object.fromEntries(
+    performance.getEntriesByType("mark").map((mark) => [mark.name, mark.startTime]),
+  );
+  console.debug("Timbre timings", marks);
 }
 
 let dashboardRequest = null;
