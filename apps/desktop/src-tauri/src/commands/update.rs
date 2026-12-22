@@ -4,7 +4,7 @@ use serde::Serialize;
 use timbre_core::hardware::current_platform_key;
 use timbre_core::update::{
     UpdateAsset, UpdateManifest, download_asset, update_download_path, verified_update_asset,
-    verify_asset_signature, verify_downloaded_asset,
+    verify_asset_signature, verify_signed_asset,
 };
 use url::Url;
 
@@ -110,14 +110,14 @@ pub(crate) async fn download_update(
         verify_asset_signature(&asset, key).map_err(|error| error.to_string())?;
         let destination =
             update_download_path(&version, &asset.url, None).map_err(|error| error.to_string())?;
-        if destination.is_file() && verify_downloaded_asset(&destination, &asset, key).is_ok() {
+        if destination.is_file() && verify_signed_asset(&destination, &asset, key).is_ok() {
             return Ok(UpdateDownload {
                 version,
                 path: destination.display().to_string(),
             });
         }
         download_asset(&destination, &asset).map_err(|error| error.to_string())?;
-        verify_downloaded_asset(&destination, &asset, key).map_err(|error| error.to_string())?;
+        verify_signed_asset(&destination, &asset, key).map_err(|error| error.to_string())?;
         Ok(UpdateDownload {
             version,
             path: destination.display().to_string(),
@@ -181,7 +181,7 @@ fn install_update_sync(
             path.display()
         ));
     }
-    verify_downloaded_asset(path, asset, public_key_hex).map_err(|error| error.to_string())?;
+    verify_signed_asset(path, asset, public_key_hex).map_err(|error| error.to_string())?;
 
     #[cfg(target_os = "linux")]
     {

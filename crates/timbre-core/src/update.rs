@@ -195,7 +195,7 @@ pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError>
 }
 
 /// Verify both the hash/size and the signature of a downloaded artifact.
-pub fn verify_downloaded_asset(
+pub fn verify_signed_asset(
     path: &Path,
     asset: &UpdateAsset,
     public_key_hex: &str,

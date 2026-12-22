@@ -43,15 +43,7 @@ impl BanditModel {
         let bins = spec.bins;
         let frames = spec.frames;
 
-        let mut input = Vec::with_capacity(bins * frames * 2);
-        for bin in 0..bins {
-            for frame in 0..frames {
-                let index = spec.index(bin, frame);
-                input.push(spec.re[index] * model_scale);
-                input.push(spec.im[index] * model_scale);
-            }
-        }
-
+        let input = pack_spectrum(spec, model_scale);
         let tensor = Tensor::from_array(([1usize, bins, frames, 2], input)).map_err(|error| {
             EngineError::Inference(format!("could not build the Bandit input tensor: {error}"))
         })?;
@@ -64,19 +56,72 @@ impl BanditModel {
         let (shape, data) = output.try_extract_tensor::<f32>().map_err(|error| {
             EngineError::Inference(format!("Bandit output is not a float tensor: {error}"))
         })?;
+        extract_masks(data, shape, bins, frames)
+    }
+}
 
-        let expected = 3 * bins * frames * 2;
-        if data.len() != expected {
-            return Err(EngineError::Inference(format!(
-                "Bandit returned {} floats with shape {:?}; expected {} ([1,3,{}, {},2])",
-                data.len(),
-                shape,
-                expected,
-                bins,
-                frames
-            )));
+fn pack_spectrum(spec: &Spectrum, model_scale: f32) -> Vec<f32> {
+    let mut input = Vec::with_capacity(spec.bins * spec.frames * 2);
+    for bin in 0..spec.bins {
+        for frame in 0..spec.frames {
+            let index = spec.index(bin, frame);
+            input.push(spec.re[index] * model_scale);
+            input.push(spec.im[index] * model_scale);
         }
+    }
+    input
+}
 
-        Ok(data.to_vec())
+fn extract_masks(
+    data: &[f32],
+    shape: &impl std::fmt::Debug,
+    bins: usize,
+    frames: usize,
+) -> Result<Vec<f32>> {
+    let expected = 3 * bins * frames * 2;
+    if data.len() != expected {
+        return Err(EngineError::Inference(format!(
+            "Bandit returned {} floats with shape {:?}; expected {} ([1,3,{}, {},2])",
+            data.len(),
+            shape,
+            expected,
+            bins,
+            frames
+        )));
+    }
+    Ok(data.to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spectrum(bins: usize, frames: usize) -> Spectrum {
+        Spectrum {
+            bins,
+            frames,
+            re: (0..bins * frames).map(|i| i as f32).collect(),
+            im: (0..bins * frames).map(|i| -(i as f32) * 0.5).collect(),
+        }
+    }
+
+    #[test]
+    fn pack_spectrum_scales_and_interleaves_bins_frames_complex() {
+        let spec = spectrum(2, 3);
+        let packed = pack_spectrum(&spec, 2.0);
+        assert_eq!(packed.len(), 2 * 3 * 2);
+        assert_eq!(&packed[0..2], &[0.0, 0.0]);
+        let index = spec.index(1, 2);
+        let offset = spec.index(1, 2) * 2;
+        assert_eq!(packed[offset], spec.re[index] * 2.0);
+        assert_eq!(packed[offset + 1], spec.im[index] * 2.0);
+    }
+
+    #[test]
+    fn extract_masks_accepts_expected_size_and_rejects_other_shapes() {
+        let masks = extract_masks(&[0.0; 3 * 2 * 4 * 2], &[1, 3, 2, 4, 2], 2, 4).unwrap();
+        assert_eq!(masks.len(), 3 * 2 * 4 * 2);
+        let error = extract_masks(&[0.0; 3], &[1, 3, 2, 4, 2], 2, 4).unwrap_err();
+        assert!(error.to_string().contains("expected"));
     }
 }

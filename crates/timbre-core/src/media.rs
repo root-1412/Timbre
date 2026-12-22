@@ -51,14 +51,23 @@ pub fn decode_to_wav(
     sample_rate: u32,
     channels: u32,
 ) -> Result<(), MediaError> {
+    decode_to_wav_with(&ffmpeg_executable(), input, output, sample_rate, channels)
+}
+
+fn decode_to_wav_with(
+    ffmpeg: &str,
+    input: &str,
+    output: &Path,
+    sample_rate: u32,
+    channels: u32,
+) -> Result<(), MediaError> {
     if let Some(parent) = output.parent() {
         std::fs::create_dir_all(parent).map_err(|source| MediaError::OutputDirectory {
             path: parent.display().to_string(),
             source,
         })?;
     }
-    let ffmpeg = ffmpeg_executable();
-    let result = Command::new(&ffmpeg)
+    let result = Command::new(ffmpeg)
         .arg("-y")
         .arg("-hide_banner")
         .arg("-loglevel")
@@ -75,7 +84,7 @@ pub fn decode_to_wav(
         .arg(output)
         .output()
         .map_err(|source| MediaError::Spawn {
-            ffmpeg: ffmpeg.clone(),
+            ffmpeg: ffmpeg.to_string(),
             input: input.to_string(),
             source,
         })?;
@@ -113,8 +122,18 @@ impl TemporaryAudio {
         sample_rate: u32,
         channels: u32,
     ) -> Result<Self, MediaError> {
+        Self::decode_with(&ffmpeg_executable(), path, input, sample_rate, channels)
+    }
+
+    fn decode_with(
+        ffmpeg: &str,
+        path: PathBuf,
+        input: &str,
+        sample_rate: u32,
+        channels: u32,
+    ) -> Result<Self, MediaError> {
         let audio = Self { path };
-        decode_to_wav(input, &audio.path, sample_rate, channels)?;
+        decode_to_wav_with(ffmpeg, input, &audio.path, sample_rate, channels)?;
         Ok(audio)
     }
 
@@ -156,5 +175,69 @@ impl TemporaryAudio {
 impl Drop for TemporaryAudio {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_audio_removes_file_on_drop() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("decoded.tmp.wav");
+        std::fs::write(&path, b"partial").unwrap();
+        {
+            let temporary = TemporaryAudio { path: path.clone() };
+            assert!(temporary.path().is_file());
+        }
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn persist_failure_removes_temporary_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("decoded.tmp.wav");
+        std::fs::write(&source, b"decoded").unwrap();
+        let blocker = directory.path().join("blocker");
+        std::fs::write(&blocker, b"not a directory").unwrap();
+        let destination = blocker.join("final.wav");
+        let temporary = TemporaryAudio { path: source.clone() };
+
+        let error = temporary.persist(&destination).unwrap_err();
+
+        assert!(matches!(error, MediaError::Finalize { .. }));
+        assert!(!source.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failing_ffmpeg_removes_partial_output_and_reports_stderr() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = tempfile::tempdir().unwrap();
+        let script = directory.path().join("fake-ffmpeg.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nfor last do :; done\nprintf partial > \"$last\"\necho 'decode boom' >&2\nexit 1\n",
+        )
+        .unwrap();
+        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&script, permissions).unwrap();
+        let output = directory.path().join("decoded.tmp.wav");
+
+        let error = TemporaryAudio::decode_with(
+            script.to_str().unwrap(),
+            output.clone(),
+            "input.wav",
+            48_000,
+            2,
+        )
+        .err()
+        .expect("decode should fail");
+
+        assert!(error.to_string().contains("decode boom"), "{error}");
+        assert!(!output.exists());
     }
 }

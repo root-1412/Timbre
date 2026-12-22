@@ -103,7 +103,6 @@ where
 
     for (channel_index, source) in stereo.channels.iter().enumerate() {
         let (dialogue, music, effects) = separate_channel(
-            &mut model,
             &stft,
             source,
             chunk,
@@ -112,6 +111,7 @@ where
                 let overall = (channel_index as f32 + fraction) / channels as f32;
                 progress(overall, stage);
             },
+            |spec| model.run(spec, stft.model_scale()),
         )?;
         dialogue_channels.push(dialogue);
         music_channels.push(music);
@@ -121,7 +121,15 @@ where
     let dialogue = Audio::from_channels(SAMPLE_RATE, dialogue_channels)?;
     let music = Audio::from_channels(SAMPLE_RATE, music_channels)?;
     let effects = Audio::from_channels(SAMPLE_RATE, effects_channels)?;
+    finish_separation(output_dir, dialogue, music, effects)
+}
 
+fn finish_separation(
+    output_dir: &Path,
+    dialogue: Audio,
+    music: Audio,
+    effects: Audio,
+) -> Result<SeparationResult> {
     let clean_channels: Vec<Vec<f32>> = dialogue
         .channels
         .iter()
@@ -162,12 +170,12 @@ where
 }
 
 fn separate_channel(
-    model: &mut BanditModel,
     stft: &Stft,
     source: &[f32],
     chunk: usize,
     overlap: usize,
     progress: &mut dyn FnMut(f32, &str),
+    mut run_model: impl FnMut(&crate::stft::Spectrum) -> Result<Vec<f32>>,
 ) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
     let n = source.len();
     if n == 0 {
@@ -198,7 +206,7 @@ fn separate_channel(
         segment[..length].copy_from_slice(&source[start..end]);
 
         let spec = stft.forward(&segment);
-        let masks = model.run(&spec, stft.model_scale())?;
+        let masks = run_model(&spec)?;
         let mask_len = spec.bins * spec.frames * 2;
 
         for stem in 0..3 {
@@ -242,6 +250,74 @@ fn separate_channel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn identity_masks(spec: &crate::stft::Spectrum) -> Vec<f32> {
+        let mut masks = vec![0f32; 3 * spec.bins * spec.frames * 2];
+        for index in (0..masks.len()).step_by(2) {
+            masks[index] = 1.0;
+        }
+        masks
+    }
+
+    #[test]
+    fn separate_channel_reconstructs_overlap_added_chunks_and_reports_progress() {
+        let stft = Stft::new_unnormalized(64, 16);
+        let source: Vec<f32> = (0..128)
+            .map(|index| (index as f32 / 128.0 * std::f32::consts::TAU).sin())
+            .collect();
+        let mut fractions = Vec::new();
+
+        let (dialogue, music, effects) = separate_channel(
+            &stft,
+            &source,
+            64,
+            16,
+            &mut |fraction, _| fractions.push(fraction),
+            |spec| Ok(identity_masks(spec)),
+        )
+        .unwrap();
+
+        assert_eq!(dialogue.len(), source.len());
+        assert_eq!(music.len(), source.len());
+        assert_eq!(effects.len(), source.len());
+        for index in 0..source.len() {
+            assert!((dialogue[index] - source[index]).abs() < 1e-3);
+            assert!((music[index] - source[index]).abs() < 1e-3);
+            assert!((effects[index] - source[index]).abs() < 1e-3);
+        }
+        assert_eq!(fractions.len(), 3);
+        assert!((fractions[0] - 1.0 / 3.0).abs() < 1e-5);
+        assert!((fractions[1] - 2.0 / 3.0).abs() < 1e-5);
+        assert!((fractions[2] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn finish_separation_combines_clean_and_writes_all_stems() {
+        let directory = tempfile::tempdir().unwrap();
+        let dialogue = Audio::from_channels(SAMPLE_RATE, vec![vec![0.25; 8], vec![0.5; 8]]).unwrap();
+        let music = Audio::from_channels(SAMPLE_RATE, vec![vec![0.1; 8], vec![-0.1; 8]]).unwrap();
+        let effects = Audio::from_channels(SAMPLE_RATE, vec![vec![0.75; 8], vec![0.25; 8]]).unwrap();
+
+        let result = finish_separation(
+            directory.path(),
+            dialogue.clone(),
+            music.clone(),
+            effects.clone(),
+        )
+        .unwrap();
+
+        assert_eq!(result.clean.channels[0], vec![1.0; 8]);
+        assert_eq!(result.clean.channels[1], vec![0.75; 8]);
+        let paths = result.output_paths();
+        assert_eq!(paths.len(), 4);
+        for path in paths {
+            assert!(path.is_file(), "missing {}", path.display());
+        }
+        assert_eq!(
+            paths.map(|path| path.file_name().unwrap().to_str().unwrap()),
+            ["dialogue.wav", "music.wav", "effects.wav", "clean.wav"]
+        );
+    }
 
     #[test]
     fn rejects_non_48k_input() {

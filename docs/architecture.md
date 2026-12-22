@@ -70,6 +70,23 @@ desktop crate depends on it by path.
 | `recommend` | Rank models for a device and task |
 | `modelstore` | SHA-256 verify, import, list, remove models |
 | `update` | Parse update manifests, compare versions, verify artifacts |
+| `hash` | Shared SHA-256 file hashing |
+| `preflight` | Cheap resource checks before long jobs |
+| `settings` | Persisted desktop settings with typed errors |
+
+### Engine modules
+
+| Module | Responsibility |
+|---|---|
+| `wav` | WAV reading/writing and audio buffer conversions |
+| `stft` | STFT/iSTFT and chunk fade windows |
+| `bandit` | Bandit v2 ONNX session and inference |
+| `bs_roformer` | BS-RoFormer 4-stem streaming inference |
+| `pipeline` | End-to-end clean-media separation and stem paths |
+| `mix` | Stem mixing |
+| `edit` | Trim, fade, and gain rendering |
+| `onnx` | Shared ONNX Runtime session loader |
+| `error` | Typed engine error contract |
 
 The core has no Tauri dependency, so it is unit-tested on every platform and
 reused by the CLI, engine, release helper, and desktop shell. The Android app

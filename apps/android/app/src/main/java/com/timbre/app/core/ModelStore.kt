@@ -36,6 +36,45 @@ private data class InstalledIndex(
     val models: List<InstalledModel> = emptyList(),
 )
 
+internal class ModelIndexFile(private val root: File) {
+    private val indexFile = File(root, "installed.json")
+    private val json = Json {
+        ignoreUnknownKeys = true
+        prettyPrint = true
+    }
+
+    fun list(): List<InstalledModel> = read().models
+
+    fun contains(id: String): Boolean = list().any { it.id == id }
+
+    fun upsert(model: InstalledModel) {
+        val index = read()
+        write(index.copy(models = index.models.filterNot { it.id == model.id } + model))
+    }
+
+    fun remove(id: String) {
+        val index = read()
+        write(index.copy(models = index.models.filterNot { it.id == id }))
+    }
+
+    private fun read(): InstalledIndex =
+        if (!indexFile.exists()) {
+            InstalledIndex()
+        } else {
+            json.decodeFromString<InstalledIndex>(indexFile.readText())
+        }
+
+    private fun write(index: InstalledIndex) {
+        root.mkdirs()
+        val temporary = File(root, ".installed.json.tmp")
+        temporary.writeText(json.encodeToString(index))
+        if (!temporary.renameTo(indexFile)) {
+            temporary.copyTo(indexFile, overwrite = true)
+            temporary.delete()
+        }
+    }
+}
+
 /**
  * Verifies a user-picked model file (or folder) and copies it into app-private
  * storage. The original download is never executed from its download folder.
@@ -43,23 +82,18 @@ private data class InstalledIndex(
 class ModelStore(private val context: Context) {
     private val root = File(context.filesDir, "Timbre")
     private val modelsDir = File(root, "models")
-    private val indexFile = File(root, "installed.json")
-    private val json = Json {
-        ignoreUnknownKeys = true
-        prettyPrint = true
-    }
+    private val index = ModelIndexFile(root)
 
-    fun list(): List<InstalledModel> = readIndex().models
+    fun list(): List<InstalledModel> = index.list()
 
     fun remove(id: String) {
         if (!isSafeModelComponent(id)) {
             throw ModelImportException("invalid model id `$id`")
         }
-        val index = readIndex()
-        if (index.models.none { it.id == id }) {
+        if (!index.contains(id)) {
             throw ModelImportException("model `$id` is not installed")
         }
-        writeIndex(index.copy(models = index.models.filterNot { it.id == id }))
+        index.remove(id)
         File(modelsDir, id).deleteRecursively()
     }
 
@@ -149,25 +183,7 @@ class ModelStore(private val context: Context) {
             files = files,
             installedAtUnix = System.currentTimeMillis() / 1000,
         )
-        val index = readIndex()
-        writeIndex(index.copy(models = index.models.filterNot { it.id == entry.id } + installed))
+        index.upsert(installed)
         return installed
-    }
-
-    private fun readIndex(): InstalledIndex =
-        if (!indexFile.exists()) {
-            InstalledIndex()
-        } else {
-            json.decodeFromString<InstalledIndex>(indexFile.readText())
-        }
-
-    private fun writeIndex(index: InstalledIndex) {
-        root.mkdirs()
-        val temporary = File(root, ".installed.json.tmp")
-        temporary.writeText(json.encodeToString(index))
-        if (!temporary.renameTo(indexFile)) {
-            temporary.copyTo(indexFile, overwrite = true)
-            temporary.delete()
-        }
     }
 }

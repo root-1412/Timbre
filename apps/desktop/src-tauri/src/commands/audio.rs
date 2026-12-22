@@ -375,3 +375,95 @@ pub(crate) async fn render_editor(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::scratch_dir;
+    use timbre_engine::wav::Audio;
+
+    fn write_source(path: &Path) {
+        let audio = Audio::from_channels(48_000, vec![vec![0.25; 480], vec![-0.25; 480]]).unwrap();
+        write_pcm16(path, &audio, 1.0).unwrap();
+    }
+
+    #[test]
+    fn render_mix_writes_output_and_rejects_no_audible_stems() {
+        let directory = scratch_dir("render-mix");
+        let source = directory.join("stem.wav");
+        write_source(&source);
+        let output = directory.join("mix.wav");
+
+        let rendered = tauri::async_runtime::block_on(render_mix(
+            vec![
+                MixStem {
+                    path: source.display().to_string(),
+                    gain_db: 0.0,
+                    pan: 0.0,
+                    mute: false,
+                    offset_ms: 0.0,
+                },
+                MixStem {
+                    path: source.display().to_string(),
+                    gain_db: 0.0,
+                    pan: 0.0,
+                    mute: true,
+                    offset_ms: 0.0,
+                },
+            ],
+            0.0,
+            output.display().to_string(),
+        ))
+        .unwrap();
+
+        assert_eq!(rendered, output.display().to_string());
+        let mixed = read_wav(&output).unwrap();
+        assert_eq!(mixed.sample_rate, 48_000);
+        assert_eq!(mixed.frame_count(), 480);
+
+        let error = tauri::async_runtime::block_on(render_mix(
+            Vec::new(),
+            0.0,
+            directory.join("empty.wav").display().to_string(),
+        ))
+        .unwrap_err();
+        assert!(error.contains("at least one audible stem"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn render_editor_trims_source_and_surfaces_missing_input() {
+        let directory = scratch_dir("render-editor");
+        let source = directory.join("source.wav");
+        write_source(&source);
+        let output = directory.join("edited.wav");
+        let options = EditOptions {
+            trim_start: 0.0,
+            trim_end: 0.005,
+            fade_in: 0.001,
+            fade_out: 0.001,
+            gain_db: 0.0,
+        };
+
+        let rendered = tauri::async_runtime::block_on(render_editor(
+            source.display().to_string(),
+            output.display().to_string(),
+            options,
+        ))
+        .unwrap();
+
+        assert_eq!(rendered, output.display().to_string());
+        let edited = read_wav(&output).unwrap();
+        assert_eq!(edited.sample_rate, 48_000);
+        assert_eq!(edited.frame_count(), 240);
+
+        let error = tauri::async_runtime::block_on(render_editor(
+            directory.join("missing.wav").display().to_string(),
+            directory.join("missing-out.wav").display().to_string(),
+            options,
+        ))
+        .unwrap_err();
+        assert!(!error.is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+}
