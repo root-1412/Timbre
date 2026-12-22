@@ -1,92 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-class FakeNode {
-  constructor(tag) {
-    this.tagName = tag;
-    this.children = [];
-    this.attributes = {};
-    this.dataset = {};
-    this.className = "";
-    this.textContent = "";
-    this.value = "";
-    this.disabled = false;
-    this.hidden = false;
-    this.style = {
-      width: "",
-      setProperty() {},
-      removeProperty() {},
-    };
-    this.classList = {
-      toggle() {},
-      add() {},
-      remove() {},
-    };
-  }
+import { FakeNode, installFakeDom, findByClass } from "./helpers/fake-dom.mjs";
 
-  append(...nodes) {
-    for (const node of nodes.flat()) {
-      if (node === null || node === undefined || node === false) continue;
-      this.children.push(
-        node instanceof FakeNode || node instanceof FakeText ? node : new FakeText(String(node)),
-      );
-    }
-  }
-
-  replaceChildren(...nodes) {
-    this.children = [];
-    this.append(...nodes);
-  }
-
-  contains(node) {
-    if (this === node) return true;
-    return this.children.some(
-      (child) => child instanceof FakeNode && child.contains(node),
-    );
-  }
-
-  addEventListener() {}
-
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-}
-
-class FakeText {
-  constructor(text) {
-    this.textContent = text;
-  }
-}
-
-globalThis.Node = FakeNode;
-globalThis.document = {
-  documentElement: new FakeNode("html"),
-  createElement: (tag) => new FakeNode(tag),
-  createTextNode: (text) => new FakeText(text),
-  getElementById: () => null,
-};
-globalThis.window = {
-  location: { search: "" },
-  matchMedia: () => ({ matches: false }),
-  __TAURI_INTERNALS__: {
-    convertFileSrc: (path) => `asset://${path}`,
-    invoke: async () => 1,
-    transformCallback: () => ({}),
-  },
+installFakeDom();
+window.__TAURI_INTERNALS__ = {
+  convertFileSrc: (path) => `asset://${path}`,
+  invoke: async () => 1,
+  transformCallback: () => ({}),
 };
 
 const { render, setStudioMode } = await import("../src/app/views/studio.js");
 
-function findByClass(node, className) {
-  if (node instanceof FakeNode) {
-    if (String(node.className).split(/\s+/).includes(className)) return node;
-    for (const child of node.children) {
-      const found = findByClass(child, className);
-      if (found) return found;
-    }
-  }
-  return null;
-}
 
 function appState() {
   return {

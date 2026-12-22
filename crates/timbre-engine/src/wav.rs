@@ -14,11 +14,19 @@ use crate::error::{Context, EngineError, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Audio {
-    pub sample_rate: u32,
-    pub channels: Vec<Vec<f32>>,
+    sample_rate: u32,
+    channels: Vec<Vec<f32>>,
 }
 
 impl Audio {
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    pub fn channels(&self) -> &[Vec<f32>] {
+        &self.channels
+    }
+
     pub(crate) fn validate_channel_lengths(&self) -> Result<()> {
         let frames = self.channels.first().map(Vec::len).unwrap_or(0);
         if self.channels.iter().any(|channel| channel.len() != frames) {

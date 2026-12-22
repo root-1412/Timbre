@@ -54,19 +54,23 @@ export function syncNav() {
   }
 }
 
+export function unmountView(view) {
+  if (view && typeof view.unmount === "function") {
+    try {
+      view.unmount();
+    } catch {
+      // A view failing to clean up should not block navigation.
+    }
+  }
+}
+
 export async function renderCurrentView() {
   const container = document.getElementById("view");
   if (!container) return;
   const token = ++renderToken;
   const module = await loadView(state.tab);
   if (token !== renderToken) return;
-  if (activeView && typeof activeView.unmount === "function") {
-    try {
-      activeView.unmount();
-    } catch {
-      // A view failing to clean up should not block navigation.
-    }
-  }
+  unmountView(activeView);
   container.dataset.tab = state.tab;
   container.replaceChildren();
   activeView = module;

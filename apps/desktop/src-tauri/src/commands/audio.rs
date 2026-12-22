@@ -418,7 +418,7 @@ mod tests {
 
         assert_eq!(rendered, output.display().to_string());
         let mixed = read_wav(&output).unwrap();
-        assert_eq!(mixed.sample_rate, 48_000);
+        assert_eq!(mixed.sample_rate(), 48_000);
         assert_eq!(mixed.frame_count(), 480);
 
         let error = tauri::async_runtime::block_on(render_mix(
@@ -454,7 +454,7 @@ mod tests {
 
         assert_eq!(rendered, output.display().to_string());
         let edited = read_wav(&output).unwrap();
-        assert_eq!(edited.sample_rate, 48_000);
+        assert_eq!(edited.sample_rate(), 48_000);
         assert_eq!(edited.frame_count(), 240);
 
         let error = tauri::async_runtime::block_on(render_editor(

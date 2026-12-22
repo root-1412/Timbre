@@ -13,17 +13,55 @@ use std::sync::Arc;
 use rustfft::num_complex::Complex32;
 use rustfft::{Fft, FftPlanner};
 
+use crate::error::{EngineError, Result};
+
 #[derive(Debug, Clone)]
 pub struct Spectrum {
-    pub bins: usize,
-    pub frames: usize,
+    bins: usize,
+    frames: usize,
     /// Real part, laid out `[bins][frames]`.
-    pub re: Vec<f32>,
+    re: Vec<f32>,
     /// Imaginary part, laid out `[bins][frames]`.
-    pub im: Vec<f32>,
+    im: Vec<f32>,
 }
 
 impl Spectrum {
+    /// Build a spectrum from explicitly shaped real and imaginary buffers.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::InvalidOptions`] unless both buffers contain
+    /// exactly `bins * frames` samples.
+    pub fn new(bins: usize, frames: usize, re: Vec<f32>, im: Vec<f32>) -> Result<Self> {
+        let expected = bins * frames;
+        if re.len() != expected || im.len() != expected {
+            return Err(EngineError::InvalidOptions(format!(
+                "spectrum requires {expected} samples per component (bins={bins}, frames={frames})"
+            )));
+        }
+        Ok(Self {
+            bins,
+            frames,
+            re,
+            im,
+        })
+    }
+
+    pub fn bins(&self) -> usize {
+        self.bins
+    }
+
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    pub fn re(&self) -> &[f32] {
+        &self.re
+    }
+
+    pub fn im(&self) -> &[f32] {
+        &self.im
+    }
+
     #[inline]
     pub fn index(&self, bin: usize, frame: usize) -> usize {
         bin * self.frames + frame

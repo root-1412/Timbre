@@ -9,6 +9,8 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, VerifyingKey};
+
+use crate::hardware::PlatformKey;
 use serde::{Deserialize, Serialize};
 
 /// Domain-separation prefix for update artifact signatures.
@@ -48,7 +50,12 @@ pub enum UpdateError {
 pub struct UpdateAsset {
     pub url: String,
     pub sha256: String,
-    #[serde(default)]
+    /// Declared artifact size in bytes; absent means undeclared, zero is rejected.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_size_bytes",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub size_bytes: Option<u64>,
     /// Hex-encoded 64-byte Ed25519 signature over the UTF-8 bytes
     /// `timbre-update-v1\n<lowercase sha256 hex>`, where the hash is the
@@ -56,6 +63,19 @@ pub struct UpdateAsset {
     /// during verification.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+}
+
+fn deserialize_size_bytes<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<u64>::deserialize(deserializer)?;
+    if value == Some(0) {
+        return Err(serde::de::Error::custom(
+            "update asset size_bytes must be greater than zero",
+        ));
+    }
+    Ok(value)
 }
 
 /// The `latest.json` document published with each release.
@@ -69,7 +89,7 @@ pub struct UpdateManifest {
     #[serde(default)]
     pub published_at: String,
     /// Platform key (`windows-x86_64`, `linux-x86_64`, `android-arm64`, ...).
-    pub platforms: BTreeMap<String, UpdateAsset>,
+    pub platforms: BTreeMap<PlatformKey, UpdateAsset>,
     /// 0-100. The updater may use this for a staged rollout.
     #[serde(default = "default_rollout")]
     pub rollout: u8,
@@ -102,7 +122,7 @@ impl UpdateManifest {
         Self::parse(&body)
     }
 
-    pub fn asset_for(&self, platform_key: &str) -> Option<&UpdateAsset> {
+    pub fn asset_for(&self, platform_key: &PlatformKey) -> Option<&UpdateAsset> {
         self.platforms.get(platform_key)
     }
 
@@ -164,7 +184,7 @@ pub fn verify_asset_signature(
 /// declared SHA-256 payload fails Ed25519 verification.
 pub fn verified_update_asset<'a>(
     manifest: &'a UpdateManifest,
-    platform_key: &str,
+    platform_key: &PlatformKey,
     public_key_hex: &str,
 ) -> Result<Option<&'a UpdateAsset>, UpdateError> {
     let Some(asset) = manifest.asset_for(platform_key) else {
@@ -176,7 +196,7 @@ pub fn verified_update_asset<'a>(
 
 /// Verify a downloaded artifact against its manifest entry.
 pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
-    if let Some(expected) = asset.size_bytes.filter(|size| *size > 0) {
+    if let Some(expected) = asset.size_bytes {
         let actual = path.metadata()?.len();
         if actual != expected {
             return Err(UpdateError::SizeMismatch { expected, actual });
@@ -208,14 +228,14 @@ pub fn verify_signed_asset(
 /// than `max_bytes`, and verify it before exposing the file at its final path.
 ///
 /// The response is streamed to a sibling `.part` file so a failed or tampered
-/// download never replaces an existing artifact. A `size_bytes` value of `0`
-/// or `None` means the manifest did not declare a size.
+/// download never replaces an existing artifact. An absent `size_bytes` means
+/// the manifest did not declare a size; a declared zero is rejected on load.
 pub fn download_asset_with_limit(
     destination: &Path,
     asset: &UpdateAsset,
     max_bytes: u64,
 ) -> Result<(), UpdateError> {
-    if let Some(declared) = asset.size_bytes.filter(|size| *size > 0) {
+    if let Some(declared) = asset.size_bytes {
         if declared > max_bytes {
             return Err(UpdateError::TooLarge { limit: max_bytes });
         }
@@ -254,7 +274,7 @@ pub fn download_asset_with_limit(
             return Err(UpdateError::TooLarge { limit: max_bytes });
         }
 
-        if let Some(expected) = asset.size_bytes.filter(|size| *size > 0) {
+        if let Some(expected) = asset.size_bytes {
             if expected != written {
                 return Err(UpdateError::SizeMismatch {
                     expected,
@@ -366,8 +386,16 @@ mod tests {
         let manifest = UpdateManifest::parse(SAMPLE).unwrap();
         assert_eq!(manifest.version, "1.2.0");
         assert_eq!(manifest.rollout, 100);
-        assert!(manifest.asset_for("linux-x86_64").is_some());
-        assert!(manifest.asset_for("windows-x86_64").is_none());
+        assert!(manifest.asset_for(&"linux-x86_64".parse().unwrap()).is_some());
+        assert!(manifest.asset_for(&"windows-x86_64".parse().unwrap()).is_none());
+    }
+
+    #[test]
+    fn manifest_rejects_declared_zero_size() {
+        let json = SAMPLE.replace("\"size_bytes\": 123", "\"size_bytes\": 0");
+        let error = UpdateManifest::parse(&json).unwrap_err();
+        assert!(matches!(error, UpdateError::Json(_)), "{error}");
+        assert!(error.to_string().contains("greater than zero"), "{error}");
     }
 
     #[test]
@@ -410,16 +438,25 @@ mod tests {
             version: "1.0.0".into(),
             notes: String::new(),
             published_at: String::new(),
-            platforms: BTreeMap::from([("linux-x86_64".to_string(), asset.clone())]),
+            platforms: BTreeMap::from([("linux-x86_64".parse().unwrap(), asset.clone())]),
             rollout: 100,
         };
         assert_eq!(
-            verified_update_asset(&manifest, "linux-x86_64", &public_key_hex).unwrap(),
+            verified_update_asset(
+                &manifest,
+                &"linux-x86_64".parse().unwrap(),
+                &public_key_hex
+            )
+            .unwrap(),
             Some(&asset)
         );
-        assert!(verified_update_asset(&manifest, "windows-x86_64", &public_key_hex)
-            .unwrap()
-            .is_none());
+        assert!(verified_update_asset(
+            &manifest,
+            &"windows-x86_64".parse().unwrap(),
+            &public_key_hex
+        )
+        .unwrap()
+        .is_none());
 
         let mut tampered = asset.clone();
         tampered.sha256 = tampered.sha256.replacen('b', "c", 1);

@@ -40,8 +40,8 @@ impl BanditModel {
     /// ONNX Runtime fails, or the output shape is not the expected
     /// `[1, 3, bins, frames, 2]`.
     pub fn run(&mut self, spec: &Spectrum, model_scale: f32) -> Result<Vec<f32>> {
-        let bins = spec.bins;
-        let frames = spec.frames;
+        let bins = spec.bins();
+        let frames = spec.frames();
 
         let input = pack_spectrum(spec, model_scale);
         let tensor = Tensor::from_array(([1usize, bins, frames, 2], input)).map_err(|error| {
@@ -61,12 +61,12 @@ impl BanditModel {
 }
 
 fn pack_spectrum(spec: &Spectrum, model_scale: f32) -> Vec<f32> {
-    let mut input = Vec::with_capacity(spec.bins * spec.frames * 2);
-    for bin in 0..spec.bins {
-        for frame in 0..spec.frames {
+    let mut input = Vec::with_capacity(spec.bins() * spec.frames() * 2);
+    for bin in 0..spec.bins() {
+        for frame in 0..spec.frames() {
             let index = spec.index(bin, frame);
-            input.push(spec.re[index] * model_scale);
-            input.push(spec.im[index] * model_scale);
+            input.push(spec.re()[index] * model_scale);
+            input.push(spec.im()[index] * model_scale);
         }
     }
     input
@@ -97,12 +97,13 @@ mod tests {
     use super::*;
 
     fn spectrum(bins: usize, frames: usize) -> Spectrum {
-        Spectrum {
+        Spectrum::new(
             bins,
             frames,
-            re: (0..bins * frames).map(|i| i as f32).collect(),
-            im: (0..bins * frames).map(|i| -(i as f32) * 0.5).collect(),
-        }
+            (0..bins * frames).map(|i| i as f32).collect(),
+            (0..bins * frames).map(|i| -(i as f32) * 0.5).collect(),
+        )
+        .unwrap()
     }
 
     #[test]
@@ -113,8 +114,8 @@ mod tests {
         assert_eq!(&packed[0..2], &[0.0, 0.0]);
         let index = spec.index(1, 2);
         let offset = spec.index(1, 2) * 2;
-        assert_eq!(packed[offset], spec.re[index] * 2.0);
-        assert_eq!(packed[offset + 1], spec.im[index] * 2.0);
+        assert_eq!(packed[offset], spec.re()[index] * 2.0);
+        assert_eq!(packed[offset + 1], spec.im()[index] * 2.0);
     }
 
     #[test]

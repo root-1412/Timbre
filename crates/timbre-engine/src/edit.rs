@@ -41,7 +41,7 @@ impl Default for EditOptions {
 /// [`EngineError::InvalidAudio`] when `audio` has no valid channels.
 pub fn render_edit(audio: &Audio, options: &EditOptions) -> Result<Audio> {
     let stereo = audio.to_stereo()?;
-    let rate = audio.sample_rate as f64;
+    let rate = audio.sample_rate() as f64;
     let total = stereo.frame_count();
     let start = (options.trim_start.max(0.0) * rate).round() as usize;
     let end = (options.trim_end.max(0.0) * rate).round() as usize;
@@ -66,10 +66,10 @@ pub fn render_edit(audio: &Audio, options: &EditOptions) -> Result<Audio> {
         if fade_out_frames > 0 && index + fade_out_frames >= frames {
             envelope *= (frames - index) as f32 / fade_out_frames as f32;
         }
-        left.push(stereo.channels[0][start + index] * envelope);
-        right.push(stereo.channels[1][start + index] * envelope);
+        left.push(stereo.channels()[0][start + index] * envelope);
+        right.push(stereo.channels()[1][start + index] * envelope);
     }
-    Audio::from_channels(audio.sample_rate, vec![left, right])
+    Audio::from_channels(audio.sample_rate(), vec![left, right])
 }
 
 #[cfg(test)]
@@ -115,11 +115,11 @@ mod tests {
             ..EditOptions::default()
         };
         let faded_in = render_edit(&audio, &fade_in_options).unwrap();
-        assert!(faded_in.channels[0][0].abs() < 1e-6);
-        assert!(faded_in.channels[1][0].abs() < 1e-6);
+        assert!(faded_in.channels()[0][0].abs() < 1e-6);
+        assert!(faded_in.channels()[1][0].abs() < 1e-6);
         let mid = frames / 2;
         let expected_mid = gain * (mid as f32 / frames as f32);
-        assert!((faded_in.channels[0][mid] - expected_mid).abs() < 1e-4);
+        assert!((faded_in.channels()[0][mid] - expected_mid).abs() < 1e-4);
 
         let fade_out_options = EditOptions {
             trim_end: 1.0,
@@ -128,11 +128,11 @@ mod tests {
             ..EditOptions::default()
         };
         let faded_out = render_edit(&audio, &fade_out_options).unwrap();
-        assert!((faded_out.channels[0][0] - gain).abs() < 1e-5);
-        assert!((faded_out.channels[1][0] - gain).abs() < 1e-5);
+        assert!((faded_out.channels()[0][0] - gain).abs() < 1e-5);
+        assert!((faded_out.channels()[1][0] - gain).abs() < 1e-5);
         let last = frames - 1;
         let expected_last = gain / frames as f32;
-        assert!((faded_out.channels[0][last] - expected_last).abs() < 1e-6);
+        assert!((faded_out.channels()[0][last] - expected_last).abs() < 1e-6);
     }
 
     #[test]

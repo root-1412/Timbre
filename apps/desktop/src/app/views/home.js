@@ -19,6 +19,7 @@ function action(label, caption, tab) {
     {
       class: "home-action",
       type: "button",
+      "data-tab": tab,
       onClick: () => setTab(tab),
     },
     h(

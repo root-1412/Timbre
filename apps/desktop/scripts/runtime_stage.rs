@@ -165,3 +165,111 @@ pub fn patch_elf_runpath(path: &Path, replacement: &str) -> Result<(), String> {
 
     fs::write(path, bytes).map_err(|error| error.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn scratch(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "timbre-runtime-stage-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    fn synthetic_elf(runpath: &str, replacement: &str) -> Vec<u8> {
+        let string_table = format!("\0{runpath}\0");
+        let file_len = 320 + string_table.len();
+        let mut bytes = vec![0u8; file_len];
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[0x28..0x30].copy_from_slice(&128u64.to_le_bytes());
+        bytes[0x3A..0x3C].copy_from_slice(&64u16.to_le_bytes());
+        bytes[0x3C..0x3E].copy_from_slice(&3u16.to_le_bytes());
+
+        let put_u32 = |bytes: &mut [u8], offset: usize, value: u32| {
+            bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        let put_u64 = |bytes: &mut [u8], offset: usize, value: u64| {
+            bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+        };
+
+        // PT_DYNAMIC section header at 192: offset 64, size 48.
+        put_u32(&mut bytes, 192 + 4, 6);
+        put_u64(&mut bytes, 192 + 24, 64);
+        put_u64(&mut bytes, 192 + 32, 48);
+        // DT_STRTAB section header at 256: address 0x1000, offset 320.
+        put_u32(&mut bytes, 256 + 4, 3);
+        put_u64(&mut bytes, 256 + 16, 0x1000);
+        put_u64(&mut bytes, 256 + 24, 320);
+        put_u64(&mut bytes, 256 + 32, string_table.len() as u64);
+
+        // Dynamic entries: DT_STRTAB, DT_RUNPATH, DT_NULL.
+        put_u64(&mut bytes, 64, 5);
+        put_u64(&mut bytes, 72, 0x1000);
+        put_u64(&mut bytes, 80, 15);
+        put_u64(&mut bytes, 88, 1);
+        put_u64(&mut bytes, 96, 0);
+        put_u64(&mut bytes, 104, 0);
+
+        bytes[320..320 + string_table.len()].copy_from_slice(string_table.as_bytes());
+        let _ = replacement;
+        bytes
+    }
+
+    #[test]
+    fn newest_runtime_dir_picks_most_recent_build_tree() {
+        let root = scratch("newest");
+        let old = root
+            .join("package-a/hash-1/out/crispasr-build");
+        let new = root
+            .join("package-b/hash-2/out/crispasr-build");
+        fs::create_dir_all(&old).unwrap();
+        fs::create_dir_all(&new).unwrap();
+        let old_time = SystemTime::now() - Duration::from_secs(30);
+        fs::File::open(&old)
+            .unwrap()
+            .set_modified(old_time)
+            .unwrap();
+
+        assert_eq!(newest_runtime_dir(&root), Some(new.clone()));
+        assert_eq!(newest_runtime_dir(&root.join("missing")), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn patch_elf_runpath_rewrites_and_zeroes_the_existing_path() {
+        let root = scratch("elf");
+        let elf = root.join("libtest.so");
+        let original = "/a/very/long/build/tree/path/lib";
+        let bytes = synthetic_elf(original, "$ORIGIN");
+        fs::write(&elf, bytes).unwrap();
+
+        patch_elf_runpath(&elf, "$ORIGIN").unwrap();
+
+        let patched = fs::read(&elf).unwrap();
+        assert_eq!(&patched[321..328], b"$ORIGIN");
+        assert_eq!(patched[328], 0);
+        assert!(!patched.windows(original.len()).any(|window| window == original.as_bytes()));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn patch_elf_runpath_rejects_replacement_longer_than_existing_path() {
+        let root = scratch("elf-long");
+        let elf = root.join("libtest.so");
+        fs::write(&elf, synthetic_elf("/short", "$ORIGIN/../lib")).unwrap();
+
+        let error = patch_elf_runpath(&elf, "$ORIGIN/../lib").unwrap_err();
+        assert!(error.contains("only"), "{}", error);
+        let _ = fs::remove_dir_all(&root);
+    }
+}

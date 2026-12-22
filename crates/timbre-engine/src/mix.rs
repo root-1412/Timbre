@@ -7,6 +7,8 @@
 use crate::error::{EngineError, Result};
 use crate::wav::Audio;
 
+const MAX_MIX_OFFSET_MS: f64 = 10.0 * 60.0 * 1000.0;
+
 pub struct MixInput {
     pub audio: Audio,
     pub gain_db: f32,
@@ -19,36 +21,45 @@ pub struct MixInput {
 /// # Errors
 /// Returns [`EngineError::InvalidOptions`] for an empty stem list,
 /// [`EngineError::SampleRateMismatch`] when stems disagree on sample rate,
-/// and [`EngineError::InvalidAudio`] when a stem has no channels or mismatched
-/// channel lengths.
+/// [`EngineError::InvalidAudio`] when a stem has no channels or mismatched
+/// channel lengths, and [`EngineError::InvalidOptions`] for non-finite or
+/// excessive offsets.
 pub fn render_mix(stems: &[MixInput], master_gain_db: f32) -> Result<Audio> {
     let Some(first) = stems.first() else {
         return Err(EngineError::InvalidOptions(
             "mix needs at least one stem".into(),
         ));
     };
-    let sample_rate = first.audio.sample_rate;
+    let sample_rate = first.audio.sample_rate();
     for stem in &stems[1..] {
-        if stem.audio.sample_rate != sample_rate {
+        if stem.audio.sample_rate() != sample_rate {
             return Err(EngineError::SampleRateMismatch {
                 expected: sample_rate,
-                actual: stem.audio.sample_rate,
+                actual: stem.audio.sample_rate(),
             });
         }
     }
-    if stems.iter().any(|stem| stem.audio.channels.is_empty()) {
+    if stems.iter().any(|stem| stem.audio.channels().is_empty()) {
         return Err(EngineError::InvalidAudio("audio has no channels".into()));
     }
     for stem in stems {
         stem.audio.validate_channel_lengths()?;
     }
 
-    let offset_frames =
-        |stem: &MixInput| -> i64 { (stem.offset_ms / 1000.0 * sample_rate as f64).round() as i64 };
+    let mut offsets = Vec::with_capacity(stems.len());
+    for stem in stems {
+        if !stem.offset_ms.is_finite() || stem.offset_ms.abs() > MAX_MIX_OFFSET_MS {
+            return Err(EngineError::InvalidOptions(format!(
+                "stem offset must be finite and within +/- {MAX_MIX_OFFSET_MS} ms"
+            )));
+        }
+        offsets.push((stem.offset_ms / 1000.0 * sample_rate as f64).round() as i64);
+    }
     let total_frames = stems
         .iter()
-        .map(|stem| {
-            let end = offset_frames(stem).saturating_add(stem.audio.frame_count() as i64);
+        .zip(offsets.iter())
+        .map(|(stem, offset)| {
+            let end = offset.saturating_add(stem.audio.frame_count() as i64);
             end.max(0)
         })
         .max()
@@ -56,10 +67,9 @@ pub fn render_mix(stems: &[MixInput], master_gain_db: f32) -> Result<Audio> {
 
     let mut left = vec![0.0f32; total_frames];
     let mut right = vec![0.0f32; total_frames];
-    for stem in stems {
+    for (stem, offset) in stems.iter().zip(offsets.iter().copied()) {
         let audio = &stem.audio;
         let frames = audio.frame_count();
-        let offset = offset_frames(stem);
         let skip = offset.saturating_neg().max(0) as usize;
         if skip >= frames {
             continue;
@@ -70,10 +80,10 @@ pub fn render_mix(stems: &[MixInput], master_gain_db: f32) -> Result<Audio> {
         let left_gain = gain * if pan > 0.0 { 1.0 - pan } else { 1.0 };
         let right_gain = gain * if pan < 0.0 { 1.0 + pan } else { 1.0 };
         let (source_left, source_right) = if audio.channel_count() == 1 {
-            let channel = &audio.channels[0];
+            let channel = &audio.channels()[0];
             (channel, channel)
         } else {
-            (&audio.channels[0], &audio.channels[1])
+            (&audio.channels()[0], &audio.channels()[1])
         };
         for source_frame in skip..frames {
             let target = start.saturating_add(source_frame - skip);
@@ -112,10 +122,10 @@ mod tests {
             };
             let mixed = render_mix(&[input], 0.0).unwrap();
 
-            assert_eq!(mixed.sample_rate, 48_000);
+            assert_eq!(mixed.sample_rate(), 48_000);
             assert_eq!(mixed.channel_count(), 2);
             assert_eq!(mixed.frame_count(), 72_000);
-            for channel in &mixed.channels {
+            for channel in mixed.channels() {
                 assert!((channel[0] - 1.0).abs() < 1e-6);
             }
         }
@@ -131,14 +141,28 @@ mod tests {
         };
         let mixed = render_mix(&[input], 0.0).unwrap();
 
-        assert_eq!(mixed.sample_rate, 48_000);
+        assert_eq!(mixed.sample_rate(), 48_000);
         assert_eq!(mixed.frame_count(), 120_000);
         for frame in 0..24_000 {
-            assert_eq!(mixed.channels[0][frame], 0.0);
-            assert_eq!(mixed.channels[1][frame], 0.0);
+            assert_eq!(mixed.channels()[0][frame], 0.0);
+            assert_eq!(mixed.channels()[1][frame], 0.0);
         }
-        assert!((mixed.channels[0][24_000] - 1.0).abs() < 1e-6);
-        assert!((mixed.channels[1][24_000] - 1.0).abs() < 1e-6);
+        assert!((mixed.channels()[0][24_000] - 1.0).abs() < 1e-6);
+        assert!((mixed.channels()[1][24_000] - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn invalid_offsets_are_rejected_before_allocation() {
+        for offset in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 10_000_000.0] {
+            let stems = [MixInput {
+                audio: all_ones(48_000, 1, 16),
+                gain_db: 0.0,
+                pan: 0.0,
+                offset_ms: offset,
+            }];
+            let error = render_mix(&stems, 0.0).unwrap_err();
+            assert!(matches!(error, EngineError::InvalidOptions(_)), "{error}");
+        }
     }
 
     #[test]
@@ -181,7 +205,7 @@ mod tests {
         let mixed = render_mix(&stems, 20.0 * 2f32.log10()).unwrap();
 
         assert_eq!(mixed.frame_count(), 480);
-        for channel in &mixed.channels {
+        for channel in mixed.channels() {
             for sample in channel {
                 assert!((sample - 1.0).abs() < 1e-4);
             }

@@ -724,12 +724,3 @@ export function dispose() {
   unmount();
 }
 
-// Exposed for debugging and lightweight state tests.
-export function debugState() {
-  return {
-    stems: mix.stems.length,
-    loop: mix.loop,
-    masterGainDb: mix.masterGainDb,
-    playing: playback.playing,
-  };
-}

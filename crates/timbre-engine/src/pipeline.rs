@@ -75,12 +75,12 @@ where
 {
     let input = wav::read_wav(input_path)
         .with_context(|| format!("could not read {}", input_path.display()))?;
-    if input.sample_rate != SAMPLE_RATE {
+    if input.sample_rate() != SAMPLE_RATE {
         return Err(EngineError::UnsupportedSampleRate {
             model: "Bandit",
             expected_label: "48 kHz",
             expected: SAMPLE_RATE,
-            actual: input.sample_rate,
+            actual: input.sample_rate(),
         });
     }
 
@@ -101,7 +101,7 @@ where
     let mut music_channels = Vec::with_capacity(channels);
     let mut effects_channels = Vec::with_capacity(channels);
 
-    for (channel_index, source) in stereo.channels.iter().enumerate() {
+    for (channel_index, source) in stereo.channels().iter().enumerate() {
         let (dialogue, music, effects) = separate_channel(
             &stft,
             source,
@@ -131,9 +131,9 @@ fn finish_separation(
     effects: Audio,
 ) -> Result<SeparationResult> {
     let clean_channels: Vec<Vec<f32>> = dialogue
-        .channels
+        .channels()
         .iter()
-        .zip(effects.channels.iter())
+        .zip(effects.channels().iter())
         .map(|(dialogue, effects)| {
             dialogue
                 .iter()
@@ -207,7 +207,7 @@ fn separate_channel(
 
         let spec = stft.forward(&segment);
         let masks = run_model(&spec)?;
-        let mask_len = spec.bins * spec.frames * 2;
+        let mask_len = spec.bins() * spec.frames() * 2;
 
         for stem in 0..3 {
             let offset = stem * mask_len;
@@ -252,7 +252,7 @@ mod tests {
     use super::*;
 
     fn identity_masks(spec: &crate::stft::Spectrum) -> Vec<f32> {
-        let mut masks = vec![0f32; 3 * spec.bins * spec.frames * 2];
+        let mut masks = vec![0f32; 3 * spec.bins() * spec.frames() * 2];
         for index in (0..masks.len()).step_by(2) {
             masks[index] = 1.0;
         }
@@ -306,8 +306,8 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(result.clean.channels[0], vec![1.0; 8]);
-        assert_eq!(result.clean.channels[1], vec![0.75; 8]);
+        assert_eq!(result.clean.channels()[0], vec![1.0; 8]);
+        assert_eq!(result.clean.channels()[1], vec![0.75; 8]);
         let paths = result.output_paths();
         assert_eq!(paths.len(), 4);
         for path in paths {

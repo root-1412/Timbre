@@ -81,24 +81,24 @@ impl BsRoformerModel {
     where
         F: FnMut(f32, &str),
     {
-        if input.sample_rate != MUSIC_SAMPLE_RATE {
+        if input.sample_rate() != MUSIC_SAMPLE_RATE {
             return Err(EngineError::UnsupportedSampleRate {
                 model: "BS-RoFormer",
                 expected_label: "44.1 kHz",
                 expected: MUSIC_SAMPLE_RATE,
-                actual: input.sample_rate,
+                actual: input.sample_rate(),
             });
         }
 
         let stereo = input.to_stereo()?;
-        if stereo.channels.iter().all(|channel| channel.is_empty()) {
+        if stereo.channels().iter().all(|channel| channel.is_empty()) {
             return Err(EngineError::InvalidAudio("audio input is empty".into()));
         }
 
         let chunk_samples = (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
         let hop_samples = (HOP_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
 
-        let length = stereo.channels[0].len();
+        let length = stereo.channels()[0].len();
 
         let temp_directory = outputs[0]
             .parent()
@@ -109,7 +109,7 @@ impl BsRoformerModel {
         let cancel = options.cancel.as_deref();
 
         separate_windows(
-            &stereo.channels,
+            stereo.channels(),
             chunk_samples,
             hop_samples,
             &mut writer,
@@ -141,7 +141,7 @@ impl BsRoformerModel {
                     let (r, i) = if bin == 0 {
                         (0.0, 0.0)
                     } else {
-                        (spec.re[index], spec.im[index])
+                        (spec.re()[index], spec.im()[index])
                     };
                     real.push(r);
                     imag.push(i);
@@ -874,10 +874,10 @@ mod tests {
         let bass = crate::wav::read_wav(&outputs[1]).unwrap();
         let other = crate::wav::read_wav(&outputs[2]).unwrap();
         let vocals = crate::wav::read_wav(&outputs[3]).unwrap();
-        assert!((drums.channels[0][0] - 2.0 * gain).abs() < 1e-3);
-        assert!((bass.channels[0][0] - 0.5 * gain).abs() < 1e-3);
-        assert!(other.channels[0][0].abs() < 1e-4);
-        assert!((vocals.channels[0][0] - gain).abs() < 1e-3);
-        assert!((drums.channels[0][0] / bass.channels[0][0] - 4.0).abs() < 1e-2);
+        assert!((drums.channels()[0][0] - 2.0 * gain).abs() < 1e-3);
+        assert!((bass.channels()[0][0] - 0.5 * gain).abs() < 1e-3);
+        assert!(other.channels()[0][0].abs() < 1e-4);
+        assert!((vocals.channels()[0][0] - gain).abs() < 1e-3);
+        assert!((drums.channels()[0][0] / bass.channels()[0][0] - 4.0).abs() < 1e-2);
     }
 }

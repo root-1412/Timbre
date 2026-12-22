@@ -4,7 +4,7 @@ use std::str::FromStr;
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use timbre_core::catalog::{ModelCatalog, ModelEntry, Task};
-use timbre_core::hardware::{HardwareProfile, current_platform_key};
+use timbre_core::hardware::{HardwareProfile, PlatformKey, current_platform_key};
 use timbre_core::modelstore::ModelStore;
 use timbre_core::recommend::{Recommendation, Recommender};
 use timbre_core::update::{UpdateAsset, UpdateManifest, verified_update_asset, verify_asset};
@@ -381,6 +381,15 @@ fn resolve_update_public_key(flag: Option<String>) -> Result<String> {
         })
 }
 
+fn resolve_platform_key(platform: Option<String>) -> Result<PlatformKey> {
+    match platform {
+        Some(value) => value
+            .parse::<PlatformKey>()
+            .with_context(|| format!("invalid platform key `{value}`")),
+        None => Ok(current_platform_key()),
+    }
+}
+
 fn update(command: UpdateCommand) -> Result<()> {
     match command {
         UpdateCommand::Check {
@@ -392,7 +401,7 @@ fn update(command: UpdateCommand) -> Result<()> {
         } => {
             let manifest = UpdateManifest::fetch(&manifest)
                 .with_context(|| format!("could not fetch {manifest}"))?;
-            let platform = platform.unwrap_or_else(current_platform_key);
+            let platform = resolve_platform_key(platform)?;
             let current = current.unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
             let newer = manifest.is_newer_than(&current).with_context(|| {
                 format!(
@@ -450,7 +459,7 @@ fn update(command: UpdateCommand) -> Result<()> {
             if let Some(manifest_url) = manifest {
                 let manifest = UpdateManifest::fetch(&manifest_url)
                     .with_context(|| format!("could not fetch {manifest_url}"))?;
-                let platform = platform.unwrap_or_else(current_platform_key);
+                let platform = resolve_platform_key(platform)?;
                 let public_key = resolve_update_public_key(public_key)?;
                 let asset = verified_update_asset(&manifest, &platform, &public_key)
                     .with_context(|| {
@@ -549,7 +558,7 @@ fn print_model(model: &ModelEntry) {
         if model.requirements.platforms.is_empty() {
             "any".to_string()
         } else {
-            model.requirements.platforms.join(", ")
+            model.requirements.platforms.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
         }
     );
     println!("  {}", model.description);

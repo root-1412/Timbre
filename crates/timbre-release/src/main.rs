@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use ed25519_dalek::{Signer, SigningKey};
 use semver::Version;
+use timbre_core::hardware::PlatformKey;
 use timbre_core::modelstore::ModelStore;
 use timbre_core::update::{UpdateAsset, UpdateManifest, update_signing_payload};
 
@@ -163,23 +164,15 @@ fn validate_repository(repository: &str) -> Result<()> {
     Ok(())
 }
 
-fn valid_platform_key(platform: &str) -> bool {
-    !platform.is_empty()
-        && platform.chars().all(|character| {
-            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
-        })
-}
-
-fn parse_asset_spec(spec: &str) -> Result<(String, PathBuf)> {
+fn parse_asset_spec(spec: &str) -> Result<(PlatformKey, PathBuf)> {
     let (platform, path) = spec
         .split_once('=')
         .with_context(|| format!("asset `{spec}` must be in PLATFORM=PATH form"))?;
-    ensure!(
-        !platform.trim().is_empty(),
-        "asset `{spec}` has an empty platform"
-    );
+    let platform: PlatformKey = platform
+        .parse()
+        .with_context(|| format!("invalid platform key `{}`", platform.trim()))?;
     ensure!(!path.is_empty(), "asset `{spec}` has an empty path");
-    Ok((platform.to_string(), PathBuf::from(path)))
+    Ok((platform, PathBuf::from(path)))
 }
 
 fn url_encode_file_name(name: &str) -> String {
@@ -238,10 +231,6 @@ fn build_manifest_with_signing_key(
     let mut platforms = BTreeMap::new();
     for spec in &args.assets {
         let (platform, path) = parse_asset_spec(spec)?;
-        ensure!(
-            valid_platform_key(&platform),
-            "invalid platform key `{platform}`"
-        );
         ensure!(
             !platforms.contains_key(&platform),
             "duplicate asset for platform `{platform}`"
@@ -314,6 +303,11 @@ fn write_manifest(manifest: &UpdateManifest, output: Option<&Path>) -> Result<()
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct VersionFile {
+    version: String,
+}
+
 fn check_version(tag: &str, root: &Path) -> Result<String> {
     validate_tag(tag)?;
     let version = normalize_version(tag)?;
@@ -326,19 +320,11 @@ fn check_version(tag: &str, root: &Path) -> Result<String> {
     let expected_desktop = toml_value(&desktop_cargo, "[package]", "version")
         .context("apps/desktop/src-tauri/Cargo.toml has no [package] version")?;
 
-    let tauri_conf = read_json(&root.join("apps/desktop/src-tauri/tauri.conf.json"))?;
-    let tauri_version = tauri_conf
-        .get("version")
-        .and_then(|value| value.as_str())
-        .context("apps/desktop/src-tauri/tauri.conf.json has no version")?
-        .to_string();
+    let tauri_conf: VersionFile = read_json(&root.join("apps/desktop/src-tauri/tauri.conf.json"))?;
+    let tauri_version = tauri_conf.version;
 
-    let desktop_package = read_json(&root.join("apps/desktop/package.json"))?;
-    let package_version = desktop_package
-        .get("version")
-        .and_then(|value| value.as_str())
-        .context("apps/desktop/package.json has no version")?
-        .to_string();
+    let desktop_package: VersionFile = read_json(&root.join("apps/desktop/package.json"))?;
+    let package_version = desktop_package.version;
 
     let checks = [
         ("Cargo.toml", expected_workspace),
@@ -363,7 +349,7 @@ fn read_file(path: &Path) -> Result<String> {
     fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))
 }
 
-fn read_json(path: &Path) -> Result<serde_json::Value> {
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
     let text = read_file(path)?;
     serde_json::from_str(&text).with_context(|| format!("invalid JSON in {}", path.display()))
 }
@@ -439,7 +425,7 @@ mod tests {
         assert_eq!(manifest.notes, "Desktop updates");
         assert_eq!(manifest.published_at, "2026-12-14T00:00:00Z");
         assert_eq!(manifest.rollout, 50);
-        let asset = manifest.asset_for("linux-x86_64").unwrap();
+        let asset = manifest.asset_for(&"linux-x86_64".parse().unwrap()).unwrap();
         assert_eq!(
             asset.url,
             "https://github.com/root-1412/Timbre/releases/download/v0.2.0/Timbre_0.2.0_amd64.AppImage"
@@ -521,7 +507,7 @@ mod tests {
         assert!(manifest.version == "0.2.0");
         assert!(
             manifest
-                .asset_for("linux-x86_64")
+                .asset_for(&"linux-x86_64".parse().unwrap())
                 .unwrap()
                 .url
                 .contains("/download/v0.2.0/")
@@ -673,7 +659,7 @@ mod tests {
         assert_eq!(toml_value(text, "[missing]", "version"), None);
 
         let (platform, path) = parse_asset_spec("linux-x86_64=/tmp/a=b.AppImage").unwrap();
-        assert_eq!(platform, "linux-x86_64");
+        assert_eq!(platform.as_str(), "linux-x86_64");
         assert_eq!(path, PathBuf::from("/tmp/a=b.AppImage"));
         assert!(parse_asset_spec("linux-x86_64").is_err());
         assert!(parse_asset_spec("=path").is_err());

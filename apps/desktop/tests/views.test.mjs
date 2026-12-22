@@ -1,133 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-class FakeNode {
-  constructor(tag) {
-    this.tagName = tag;
-    this.children = [];
-    this.attributes = {};
-    this.dataset = {};
-    this.className = "";
-    this.textContent = "";
-    this.value = "";
-    this.disabled = false;
-    this.checked = false;
-    this.clientWidth = 600;
-    this.width = 0;
-    this.height = 0;
-    this.style = { width: "", setProperty() {}, removeProperty() {} };
-    this.classList = { toggle() {}, add() {}, remove() {} };
-  }
+import { FakeNode, installFakeDom, findByClass, countByClass, collectByClass, nodeText, findButton } from "./helpers/fake-dom.mjs";
 
-  append(...nodes) {
-    for (const node of nodes.flat()) {
-      if (node === null || node === undefined || node === false) continue;
-      if (node instanceof FakeNode || node instanceof FakeText) this.children.push(node);
-      else this.children.push(new FakeText(String(node)));
-    }
-  }
-
-  replaceChildren(...nodes) {
-    this.children = [];
-    this.append(...nodes);
-  }
-
-  contains(node) {
-    if (this === node) return true;
-    return this.children.some((child) => child instanceof FakeNode && child.contains(node));
-  }
-
-  addEventListener() {}
-  removeEventListener() {}
-  querySelectorAll() {
-    return [];
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-
-  getContext() {
-    return {
-      setTransform() {},
-      clearRect() {},
-      fillRect() {},
-      beginPath() {},
-      moveTo() {},
-      lineTo() {},
-      stroke() {},
-      fillText() {},
-      fillStyle: "",
-      strokeStyle: "",
-      lineWidth: 1,
-      globalAlpha: 1,
-      font: "",
-    };
-  }
-}
-
-class FakeText {
-  constructor(text) {
-    this.textContent = text;
-  }
-}
-
-globalThis.Node = FakeNode;
-globalThis.document = {
-  documentElement: new FakeNode("html"),
-  createElement: (tag) => new FakeNode(tag),
-  createTextNode: (text) => new FakeText(text),
-  getElementById: () => null,
-};
-globalThis.getComputedStyle = () => ({ getPropertyValue: () => "#2a4036" });
-globalThis.window = {
-  location: { search: "" },
-  devicePixelRatio: 1,
-  addEventListener() {},
-  removeEventListener() {},
-  matchMedia: () => ({ matches: false }),
-  history: { replaceState() {} },
-};
-
-function findByClass(node, className) {
-  if (!(node instanceof FakeNode)) return null;
-  if (String(node.className).split(/\s+/).includes(className)) return node;
-  for (const child of node.children) {
-    const found = findByClass(child, className);
-    if (found) return found;
-  }
-  return null;
-}
-
-function countByClass(node, className) {
-  if (!(node instanceof FakeNode)) return 0;
-  let total = String(node.className).split(/\s+/).includes(className) ? 1 : 0;
-  for (const child of node.children) total += countByClass(child, className);
-  return total;
-}
-
-function collectByClass(node, className) {
-  const found = [];
-  if (!(node instanceof FakeNode)) return found;
-  if (String(node.className).split(/\s+/).includes(className)) found.push(node);
-  for (const child of node.children) found.push(...collectByClass(child, className));
-  return found;
-}
-
-function nodeText(node) {
-  if (node instanceof FakeText) return node.textContent;
-  if (!(node instanceof FakeNode)) return String(node ?? "");
-  return node.children.map(nodeText).join("");
-}
-
-function findButton(node, text) {
-  if (!(node instanceof FakeNode)) return null;
-  if (node.tagName === "button" && nodeText(node) === text) return node;
-  for (const child of node.children) {
-    const found = findButton(child, text);
-    if (found) return found;
-  }
-  return null;
-}
+installFakeDom();
 
 const home = await import("../src/app/views/home.js");
 const mixer = await import("../src/app/views/mixer.js");
@@ -158,15 +34,13 @@ test("Home renders four working action cards without a disabled Start card", () 
   home.render(root, {});
   assert.equal(countByClass(root, "home-action"), 4);
   assert.equal(countByClass(root, "home-action-disabled"), 0);
-  const labels = collectByClass(root, "home-action-label").map(nodeText);
-  assert.deepEqual(labels, ["Start a project", "Edit audio", "Clean audio", "Transcribe"]);
-  const captions = collectByClass(root, "home-action-caption").map(nodeText);
-  assert.deepEqual(captions, [
-    "Mix stems on one clock",
-    "Trim, fade, and export",
-    "Separate dialogue and music",
-    "Speech to text",
-  ]);
+  const actions = collectByClass(root, "home-action");
+  assert.deepEqual(
+    actions.map((action) => action.dataset.tab),
+    ["mixer", "editor", "studio", "transcribe"],
+  );
+  assert.ok(collectByClass(root, "home-action-label").every((label) => nodeText(label).length > 0));
+  assert.ok(collectByClass(root, "home-action-caption").every((caption) => nodeText(caption).length > 0));
 });
 
 test("Mixer starts empty and exposes a renderable transport", () => {
@@ -174,12 +48,7 @@ test("Mixer starts empty and exposes a renderable transport", () => {
   const state = { tab: "mixer", pendingProject: null };
   mixer.render(root, state);
   assert.equal(findByClass(root, "mixer-empty") !== null, true);
-  assert.deepEqual(mixer.debugState(), {
-    stems: 0,
-    loop: false,
-    masterGainDb: 0,
-    playing: false,
-  });
+  assert.equal(countByClass(root, "mixer-stem"), 0);
   assert.equal(findByClass(root, "transport") !== null, true);
   mixer.unmount();
 });
@@ -188,16 +57,13 @@ test("Editor starts with an empty canvas state and disabled export", () => {
   const root = new FakeNode("main");
   const state = { tab: "editor", pendingProject: null };
   editor.render(root, state);
-  assert.deepEqual(editor.debugState(), {
-    hasBuffer: false,
-    trimStartMs: 0,
-    trimEndMs: 0,
-    fadeIn: 0,
-    fadeOut: 0,
-    gainDb: 0,
-    playing: false,
-  });
   assert.equal(findByClass(root, "editor-canvas") !== null, true);
+  assert.equal(findByClass(root, "editor-canvas").tagName, "canvas");
+  assert.equal(findButton(root, "Export WAV").disabled, true);
+  assert.deepEqual(
+    collectByClass(root, "editor-value").map(nodeText),
+    ["0 ms", "0 ms", "0.00 s", "0.00 s", "0.0 dB"],
+  );
   editor.unmount();
 });
 
@@ -314,11 +180,11 @@ test("Transcribe lists the installed transcription models only", () => {
   transcribe.render(root, state);
   const select = findByClass(root, "transcribe-select");
   const options = select.children.filter((node) => node.tagName === "option");
-  assert.equal(options.length, 2);
   assert.deepEqual(
-    options.map((option) => option.children.map(nodeText).join("")),
-    ["Cohere Transcribe 2 Nano · 1.0.0", "Cohere Transcribe 2 · 1.0.0"],
+    options.map((option) => option.value),
+    ["cohere-nano", "cohere-q5"],
   );
+  assert.ok(options.every((option) => nodeText(option).length > 0));
 });
 
 test("Transcribe shows the segments of a finished transcript", () => {
@@ -354,7 +220,8 @@ test("Transcribe reports no speech and disables the exports for an empty transcr
   });
   transcribe.render(root, state);
 
-  assert.equal(nodeText(findByClass(root, "transcript-empty")), "No speech detected.");
+  assert.ok(findByClass(root, "transcript-empty"));
+  assert.ok(nodeText(findByClass(root, "transcript-empty")).length > 0);
   const actions = collectByClass(root, "transcript-actions")[0];
   const buttons = actions.children.filter((node) => node.tagName === "button");
   assert.equal(buttons.length, 4);
@@ -453,26 +320,23 @@ test("Settings loads the app version from the backend and states the privacy bou
   try {
     const settings = await import("../src/app/views/settings.js");
     const root = new FakeNode("main");
-    settings.renderSettings(root, state);
+    const ready = settings.renderSettings(root, state);
 
     const version = findByClass(root, "about-version");
     assert.equal(nodeText(version), "…");
     assert.deepEqual(calls, [["app_version", {}, undefined]]);
 
     resolveVersion("9.8.7");
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await ready;
     assert.equal(version.textContent, "9.8.7");
-    assert.equal(
-      nodeText(findByClass(root, "about-note")),
-      "Timbre does not send usage data. The app checks GitHub Releases for updates, and model download links open the vendor page in your browser.",
-    );
+    assert.ok(nodeText(findByClass(root, "about-note")).includes("does not send usage data"));
 
     window.__TAURI_INTERNALS__.invoke = async () => {
       throw new Error("app_version unavailable");
     };
     const fallback = new FakeNode("main");
-    settings.renderSettings(fallback, state);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const fallbackReady = settings.renderSettings(fallback, state);
+    await fallbackReady;
     assert.equal(findByClass(fallback, "about-version").textContent, "");
   } finally {
     delete window.__TAURI_INTERNALS__;

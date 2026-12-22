@@ -113,7 +113,15 @@ fn evaluate_model(model: &ModelEntry, hardware: &HardwareProfile) -> Recommendat
             if requirements.platforms.is_empty() {
                 String::new()
             } else {
-                format!(" (supported: {})", requirements.platforms.join(", "))
+                format!(
+                    " (supported: {})",
+                    requirements
+                        .platforms
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
             }
         ));
         return Recommendation {
@@ -159,26 +167,9 @@ fn evaluate_model(model: &ModelEntry, hardware: &HardwareProfile) -> Recommendat
         ));
     }
 
-    for feature in &requirements.cpu_features {
-        match feature.as_str() {
-            "avx2" if !hardware.cpu_features.avx2 => {
-                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
-            }
-            "avx512f" if !hardware.cpu_features.avx512f => {
-                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
-            }
-            "fma" if !hardware.cpu_features.fma => {
-                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
-            }
-            "neon" if !hardware.cpu_features.neon => {
-                warnings.push(format!("CPU lacks {feature}; inference will be slower"));
-            }
-            "avx2" | "avx512f" | "fma" | "neon" => {}
-            unknown => {
-                warnings.push(format!(
-                    "unknown CPU requirement `{unknown}` was not checked"
-                ));
-            }
+    for &feature in &requirements.cpu_features {
+        if !hardware.cpu_features.supports(feature) {
+            warnings.push(format!("CPU lacks {feature}; inference will be slower"));
         }
     }
 
@@ -360,14 +351,17 @@ mod tests {
     }
 
     #[test]
-    fn unknown_cpu_feature_warns_instead_of_passing_silently() {
+    fn warns_when_a_required_cpu_feature_is_missing() {
         let mut catalog = ModelCatalog::builtin().unwrap();
         let model = catalog
             .models
             .iter_mut()
             .find(|model| model.id == "bandit-v2-int8")
             .unwrap();
-        model.requirements.cpu_features.push("made-up-feature".into());
+        model
+            .requirements
+            .cpu_features
+            .push(crate::hardware::CpuFeature::Neon);
 
         let results = Recommender::evaluate(&catalog, &device(8192, 6000), Task::CleanMedia);
         let bandit = results
@@ -378,7 +372,7 @@ mod tests {
             bandit
                 .warnings
                 .iter()
-                .any(|warning| warning.contains("made-up-feature")),
+                .any(|warning| warning.contains("neon")),
             "{:?}",
             bandit.warnings
         );

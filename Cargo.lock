@@ -1122,6 +1122,7 @@ dependencies = [
  "ed25519-dalek",
  "hex",
  "semver",
+ "serde",
  "serde_json",
  "tempfile",
  "timbre-core",

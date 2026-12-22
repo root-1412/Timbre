@@ -13,6 +13,7 @@ clap.workspace = true
 ed25519-dalek.workspace = true
 hex.workspace = true
 semver.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 timbre-core = { path = "../timbre-core" }
 

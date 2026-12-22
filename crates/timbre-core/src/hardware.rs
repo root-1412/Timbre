@@ -3,8 +3,114 @@
 //! Everything here happens on the user's machine. No hardware information is
 //! uploaded anywhere.
 
+use std::fmt;
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 use sysinfo::System;
+
+/// Canonical platform identifier such as `linux-x86_64` or `any`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlatformKey(String);
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PlatformKeyError {
+    #[error("platform key cannot be empty")]
+    Empty,
+    #[error("invalid platform key `{0}`")]
+    Invalid(String),
+}
+
+impl PlatformKey {
+    pub fn any() -> Self {
+        Self("any".to_string())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_any(&self) -> bool {
+        self.0 == "any"
+    }
+
+    pub fn matches(&self, current: &PlatformKey) -> bool {
+        self.is_any() || self == current
+    }
+}
+
+impl fmt::Display for PlatformKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for PlatformKey {
+    type Err = PlatformKeyError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            return Err(PlatformKeyError::Empty);
+        }
+        if trimmed.eq_ignore_ascii_case("any") {
+            return Ok(Self::any());
+        }
+        let valid = trimmed
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'));
+        if !valid {
+            return Err(PlatformKeyError::Invalid(value.to_string()));
+        }
+        let Some((os, arch)) = trimmed.split_once('-') else {
+            return Err(PlatformKeyError::Invalid(value.to_string()));
+        };
+        Ok(Self(format!("{}-{}", normalize_os(os), normalize_arch(arch))))
+    }
+}
+
+impl Serialize for PlatformKey {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for PlatformKey {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        value.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl std::borrow::Borrow<str> for PlatformKey {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+/// CPU instruction set names used by catalog requirements.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CpuFeature {
+    #[serde(rename = "avx2")]
+    Avx2,
+    #[serde(rename = "avx512f")]
+    Avx512f,
+    #[serde(rename = "fma")]
+    Fma,
+    #[serde(rename = "neon")]
+    Neon,
+}
+
+impl fmt::Display for CpuFeature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            CpuFeature::Avx2 => "avx2",
+            CpuFeature::Avx512f => "avx512f",
+            CpuFeature::Fma => "fma",
+            CpuFeature::Neon => "neon",
+        })
+    }
+}
 
 /// CPU instruction sets that matter for ONNX Runtime performance.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +147,16 @@ impl CpuFeatures {
         #[cfg(not(any(target_arch = "x86", target_arch = "x86_64", target_arch = "aarch64")))]
         {
             CpuFeatures::default()
+        }
+    }
+
+    /// Whether the running CPU supports `feature`.
+    pub fn supports(&self, feature: CpuFeature) -> bool {
+        match feature {
+            CpuFeature::Avx2 => self.avx2,
+            CpuFeature::Avx512f => self.avx512f,
+            CpuFeature::Fma => self.fma,
+            CpuFeature::Neon => self.neon,
         }
     }
 
@@ -131,8 +247,12 @@ impl HardwareProfile {
     }
 
     /// The key used by the model catalog, e.g. `linux-x86_64` or `android-arm64`.
-    pub fn platform_key(&self) -> String {
-        format!("{}-{}", normalize_os(&self.os), normalize_arch(&self.arch))
+    pub fn platform_key(&self) -> PlatformKey {
+        PlatformKey(format!(
+            "{}-{}",
+            normalize_os(&self.os),
+            normalize_arch(&self.arch)
+        ))
     }
 
     /// One-line human summary.
@@ -159,12 +279,12 @@ impl HardwareProfile {
 ///
 /// This does not probe memory, CPU or disks, so update checks can use it
 /// without paying for a full hardware scan.
-pub fn current_platform_key() -> String {
-    format!(
+pub fn current_platform_key() -> PlatformKey {
+    PlatformKey(format!(
         "{}-{}",
         normalize_os(current_os()),
         normalize_arch(current_arch())
-    )
+    ))
 }
 
 fn free_disk_mb() -> Option<u64> {
@@ -236,7 +356,7 @@ mod tests {
         let hw = HardwareProfile::detect();
         assert!(hw.total_ram_mb > 0, "total RAM should be positive");
         assert!(hw.logical_cores >= 1);
-        assert!(!hw.platform_key().is_empty());
+        assert!(!hw.platform_key().as_str().is_empty());
     }
 
     fn test_profile(total_ram_mb: u64) -> HardwareProfile {
@@ -262,6 +382,17 @@ mod tests {
         hw.os = current_os().into();
         hw.arch = current_arch().into();
         assert_eq!(hw.platform_key(), current_platform_key());
+    }
+
+    #[test]
+    fn platform_key_parses_and_normalises_aliases() {
+        let parsed: PlatformKey = "Windows-AMD64".parse().unwrap();
+        assert_eq!(parsed.as_str(), "windows-x86_64");
+        assert_eq!(PlatformKey::any().as_str(), "any");
+        assert!(PlatformKey::any().matches(&parsed));
+        assert!("".parse::<PlatformKey>().is_err());
+        assert!("bad key".parse::<PlatformKey>().is_err());
+        assert!("linux".parse::<PlatformKey>().is_err());
     }
 
     #[test]

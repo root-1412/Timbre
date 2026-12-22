@@ -666,14 +666,3 @@ export function dispose() {
   unmount();
 }
 
-export function debugState() {
-  return {
-    hasBuffer: Boolean(editor.buffer),
-    trimStartMs: editor.trimStartMs,
-    trimEndMs: editor.trimEndMs,
-    fadeIn: editor.fadeIn,
-    fadeOut: editor.fadeOut,
-    gainDb: editor.gainDb,
-    playing: editor.playing,
-  };
-}

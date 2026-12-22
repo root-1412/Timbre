@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hardware::HardwareProfile;
+use crate::hardware::{CpuFeature, HardwareProfile, PlatformKey};
 
 /// The bundled catalog. Replace this file on release to add new models.
 pub const BUILTIN_CATALOG: &str = include_str!("../../../assets/catalog/models.json");
@@ -147,7 +147,7 @@ pub struct ModelFile {
 pub struct Requirements {
     /// Platform keys such as `linux-x86_64`. Use `any` to allow all.
     #[serde(default)]
-    pub platforms: Vec<String>,
+    pub platforms: Vec<PlatformKey>,
     #[serde(default)]
     pub min_ram_mb: u64,
     #[serde(default)]
@@ -157,7 +157,7 @@ pub struct Requirements {
     /// Required CPU features, for example `avx2`. Missing features cause a
     /// warning but not a hard rejection, because ONNX Runtime can fall back.
     #[serde(default)]
-    pub cpu_features: Vec<String>,
+    pub cpu_features: Vec<CpuFeature>,
     /// Rough real-time factor on a typical CPU. 1.0 means one minute of audio
     /// takes about one minute to process.
     #[serde(default)]
@@ -168,12 +168,12 @@ pub struct Requirements {
 }
 
 impl Requirements {
-    pub fn supports_platform(&self, platform_key: &str) -> bool {
+    pub fn supports_platform(&self, platform_key: &PlatformKey) -> bool {
         self.platforms.is_empty()
             || self
                 .platforms
                 .iter()
-                .any(|platform| platform == "any" || platform == platform_key)
+                .any(|platform| platform.matches(platform_key))
     }
 }
 
@@ -350,9 +350,31 @@ mod tests {
     }
 
     #[test]
+    fn catalog_rejects_unknown_cpu_feature_names() {
+        let json = r#"{
+          "schema_version": 1,
+          "models": [{
+            "id": "model",
+            "name": "Model",
+            "task": "clean-media",
+            "engine": "onnx",
+            "download_page": "https://example.invalid",
+            "files": [],
+            "requirements": { "cpu_features": ["made-up-feature"] }
+          }]
+        }"#;
+        let error = ModelCatalog::parse(json).unwrap_err();
+        assert!(matches!(error, CatalogError::Json(_)), "{error}");
+        assert!(error.to_string().contains("made-up-feature"), "{error}");
+    }
+
+    #[test]
     fn platform_matching() {
         let requirements = Requirements {
-            platforms: vec!["linux-x86_64".into(), "windows-x86_64".into()],
+            platforms: vec![
+                "linux-x86_64".parse().unwrap(),
+                "windows-x86_64".parse().unwrap(),
+            ],
             ..Requirements {
                 platforms: vec![],
                 min_ram_mb: 0,
@@ -363,7 +385,7 @@ mod tests {
                 stems: vec![],
             }
         };
-        assert!(requirements.supports_platform("linux-x86_64"));
-        assert!(!requirements.supports_platform("android-arm64"));
+        assert!(requirements.supports_platform(&"linux-x86_64".parse().unwrap()));
+        assert!(!requirements.supports_platform(&"android-arm64".parse().unwrap()));
     }
 }

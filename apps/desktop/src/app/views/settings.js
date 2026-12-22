@@ -213,6 +213,7 @@ function build() {
   });
   customAccent.addEventListener("change", () => setAccent(customAccent.value));
 
+  const versionReady = loadAppVersion(versionValue);
   refs = {
     root,
     themeGrid,
@@ -226,13 +227,13 @@ function build() {
     outputDir,
     saveBackend,
     backendStatus,
+    versionReady,
   };
-  loadAppVersion(versionValue);
   return root;
 }
 
 function loadAppVersion(node) {
-  invoke("app_version")
+  return invoke("app_version")
     .then((version) => {
       node.textContent = typeof version === "string" ? version : "";
     })
@@ -342,6 +343,7 @@ export function renderSettings(container, appState) {
   container.replaceChildren(build());
   refreshAppearanceControls();
   refreshBackendControls();
+  return refs.versionReady;
 }
 
 export const render = renderSettings;

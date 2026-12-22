@@ -99,11 +99,11 @@ impl TranscribeModel {
     pub fn transcribe(&self, audio: &Audio, options: &TranscribeOptions) -> Result<Transcript> {
         validate_audio_format(audio)?;
         let mono;
-        let pcm = if audio.channels.len() == 1 {
-            &audio.channels[0]
+        let pcm = if audio.channels().len() == 1 {
+            &audio.channels()[0]
         } else {
             mono = audio.to_mono()?;
-            &mono.channels[0]
+            &mono.channels()[0]
         };
 
         let requested = options
@@ -145,13 +145,13 @@ impl TranscribeModel {
 }
 
 fn validate_audio_format(audio: &Audio) -> Result<()> {
-    if audio.sample_rate != SAMPLE_RATE {
+    if audio.sample_rate() != SAMPLE_RATE {
         return Err(anyhow!(
             "transcription requires {SAMPLE_RATE} Hz audio, got {} Hz",
-            audio.sample_rate
+            audio.sample_rate()
         ));
     }
-    if audio.channels.is_empty() {
+    if audio.channels().is_empty() {
         return Err(anyhow!("audio has no channels to transcribe"));
     }
     Ok(())
@@ -310,11 +310,6 @@ mod tests {
 
         let valid = Audio::from_channels(SAMPLE_RATE, vec![vec![0.0; 10]]).unwrap();
         assert!(validate_audio_format(&valid).is_ok());
-        let empty = Audio {
-            sample_rate: SAMPLE_RATE,
-            channels: Vec::new(),
-        };
-        assert!(validate_audio_format(&empty).is_err());
     }
 
     #[test]
