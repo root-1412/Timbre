@@ -46,8 +46,8 @@ mod tests {
     #[test]
     fn temp_sibling_appends_the_suffix() {
         assert_eq!(
-            temp_sibling(Path::new("/tmp/model.bin"), "tmp"),
-            PathBuf::from("/tmp/model.bin.tmp")
+            temp_sibling(Path::new("model.bin"), "tmp"),
+            PathBuf::from("model.bin.tmp")
         );
     }
 

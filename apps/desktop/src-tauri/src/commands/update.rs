@@ -202,10 +202,13 @@ fn install_update_sync(
         // The NSIS installer closes this process, replaces files, and relaunches
         // the app itself (`/R`). Do not wait for it here: the current process
         // may be terminated before the child exits.
-        std::process::Command::new(path)
-            .args(windows_update_installer_args())
-            .spawn()
-            .map_err(|error| format!("could not run the update installer: {error}"))?;
+        #[allow(clippy::zombie_processes)]
+        {
+            std::process::Command::new(path)
+                .args(windows_update_installer_args())
+                .spawn()
+                .map_err(|error| format!("could not run the update installer: {error}"))?;
+        }
         Ok(UpdateInstall {
             restart_required: false,
             message: windows_update_install_message(version),
