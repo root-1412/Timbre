@@ -40,9 +40,9 @@ impl Default for EditOptions {
 /// Returns [`EngineError::InvalidOptions`] for an empty trim region and
 /// [`EngineError::InvalidAudio`] when `audio` has no valid channels.
 pub fn render_edit(audio: &Audio, options: &EditOptions) -> Result<Audio> {
-    let stereo = audio.stereo()?;
+    let stereo = audio.to_stereo()?;
     let rate = audio.sample_rate as f64;
-    let total = stereo.frames();
+    let total = stereo.frame_count();
     let start = (options.trim_start.max(0.0) * rate).round() as usize;
     let end = (options.trim_end.max(0.0) * rate).round() as usize;
     let start = start.min(total);

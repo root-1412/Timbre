@@ -90,7 +90,7 @@ impl BsRoformerModel {
             });
         }
 
-        let stereo = input.stereo()?;
+        let stereo = input.to_stereo()?;
         if stereo.channels.iter().all(|channel| channel.is_empty()) {
             return Err(EngineError::InvalidAudio("audio input is empty".into()));
         }

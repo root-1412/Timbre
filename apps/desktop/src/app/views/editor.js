@@ -300,7 +300,7 @@ async function importFile(path) {
 
   let decoded;
   try {
-    decoded = await invoke("prepare_audio", { path });
+    decoded = await invoke("decode_to_cached_wav", { path });
   } catch (error) {
     if (current()) toast(`${editor.name}: ${String(error)}`, "error");
     return false;

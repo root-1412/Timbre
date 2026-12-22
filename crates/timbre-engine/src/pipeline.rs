@@ -84,7 +84,7 @@ where
         });
     }
 
-    let stereo = input.stereo()?;
+    let stereo = input.to_stereo()?;
     let channels = stereo.channel_count();
     let stft = Stft::new(2048, 512);
     let chunk = (options.chunk_seconds * SAMPLE_RATE as f64).round() as usize;

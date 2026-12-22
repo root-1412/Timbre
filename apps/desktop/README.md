@@ -40,7 +40,7 @@ builds the Vite assets.
 | `open_download_page` | Open a validated model page in the default browser |
 | `run_separation` | Run clean-media separation and write stems |
 | `run_music_separation` | Run 4-stem music separation and write stems |
-| `prepare_audio` | Decode an input file to a cached WAV for preview/transcription |
+| `decode_to_cached_wav` | Decode an input file to a cached WAV for preview/transcription |
 | `render_mix` | Mix stems into a WAV with master gain |
 | `render_editor` | Trim, fade, and gain a rendered WAV |
 | `transcribe_audio` | Transcribe audio through CrispASR |

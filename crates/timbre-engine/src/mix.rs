@@ -48,7 +48,7 @@ pub fn render_mix(stems: &[MixInput], master_gain_db: f32) -> Result<Audio> {
     let total_frames = stems
         .iter()
         .map(|stem| {
-            let end = offset_frames(stem).saturating_add(stem.audio.frames() as i64);
+            let end = offset_frames(stem).saturating_add(stem.audio.frame_count() as i64);
             end.max(0)
         })
         .max()
@@ -58,7 +58,7 @@ pub fn render_mix(stems: &[MixInput], master_gain_db: f32) -> Result<Audio> {
     let mut right = vec![0.0f32; total_frames];
     for stem in stems {
         let audio = &stem.audio;
-        let frames = audio.frames();
+        let frames = audio.frame_count();
         let offset = offset_frames(stem);
         let skip = offset.saturating_neg().max(0) as usize;
         if skip >= frames {
@@ -114,7 +114,7 @@ mod tests {
 
             assert_eq!(mixed.sample_rate, 48_000);
             assert_eq!(mixed.channel_count(), 2);
-            assert_eq!(mixed.frames(), 72_000);
+            assert_eq!(mixed.frame_count(), 72_000);
             for channel in &mixed.channels {
                 assert!((channel[0] - 1.0).abs() < 1e-6);
             }
@@ -132,7 +132,7 @@ mod tests {
         let mixed = render_mix(&[input], 0.0).unwrap();
 
         assert_eq!(mixed.sample_rate, 48_000);
-        assert_eq!(mixed.frames(), 120_000);
+        assert_eq!(mixed.frame_count(), 120_000);
         for frame in 0..24_000 {
             assert_eq!(mixed.channels[0][frame], 0.0);
             assert_eq!(mixed.channels[1][frame], 0.0);
@@ -180,7 +180,7 @@ mod tests {
         ];
         let mixed = render_mix(&stems, 20.0 * 2f32.log10()).unwrap();
 
-        assert_eq!(mixed.frames(), 480);
+        assert_eq!(mixed.frame_count(), 480);
         for channel in &mixed.channels {
             for sample in channel {
                 assert!((sample - 1.0).abs() < 1e-4);

@@ -29,7 +29,7 @@ impl Audio {
         Ok(())
     }
 
-    pub fn frames(&self) -> usize {
+    pub fn frame_count(&self) -> usize {
         self.channels.first().map(Vec::len).unwrap_or(0)
     }
 
@@ -42,7 +42,7 @@ impl Audio {
     /// # Errors
     /// Returns [`EngineError::InvalidAudio`] when the audio has no channels or
     /// its channels have mismatched lengths.
-    pub fn stereo(&self) -> Result<Audio> {
+    pub fn to_stereo(&self) -> Result<Audio> {
         self.validate_channel_lengths()?;
         match self.channels.len() {
             0 => Err(EngineError::InvalidAudio("audio has no channels".into())),
@@ -63,13 +63,13 @@ impl Audio {
     /// # Errors
     /// Returns [`EngineError::InvalidAudio`] when the audio has no channels or
     /// its channels have mismatched lengths.
-    pub fn mono(&self) -> Result<Audio> {
+    pub fn to_mono(&self) -> Result<Audio> {
         if self.channels.is_empty() {
             return Err(EngineError::InvalidAudio("audio has no channels".into()));
         }
         self.validate_channel_lengths()?;
         let channels = self.channels.len() as f32;
-        let frames = self.frames();
+        let frames = self.frame_count();
         let mut mixed = Vec::with_capacity(frames);
         for frame in 0..frames {
             let sum: f32 = self.channels.iter().map(|channel| channel[frame]).sum();
@@ -220,7 +220,7 @@ impl Pcm16Writer {
 pub fn write_pcm16(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
     audio.validate_channel_lengths()?;
     let mut writer = Pcm16Writer::create(path, audio.channel_count() as u16, audio.sample_rate)?;
-    for frame in 0..audio.frames() {
+    for frame in 0..audio.frame_count() {
         for channel in &audio.channels {
             writer.write_sample(channel[frame], gain)?;
         }
@@ -242,7 +242,7 @@ pub fn write_f32(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
     };
     let mut writer = WavWriter::create(path, spec)
         .with_context(|| format!("could not write {}", path.display()))?;
-    for frame in 0..audio.frames() {
+    for frame in 0..audio.frame_count() {
         for channel in &audio.channels {
             writer.write_sample((channel[frame] * gain).clamp(-1.0, 1.0))?;
         }
@@ -298,7 +298,7 @@ mod tests {
         let read = read_wav(&path).unwrap();
         assert_eq!(read.sample_rate, 48_000);
         assert_eq!(read.channel_count(), 2);
-        assert_eq!(read.frames(), 5);
+        assert_eq!(read.frame_count(), 5);
         assert!((read.channels[0][1] - 0.5).abs() < 0.001);
         assert!((read.channels[1][3] + 1.0).abs() < 0.001);
     }
@@ -317,7 +317,7 @@ mod tests {
         let read = read_wav(&path).unwrap();
         assert_eq!(read.sample_rate, 48_000);
         assert_eq!(read.channel_count(), 2);
-        assert_eq!(read.frames(), 4);
+        assert_eq!(read.frame_count(), 4);
         assert!(read.channels[0][0].abs() < 1e-4);
         assert!((read.channels[0][1] - 0.5).abs() < 1e-3);
         assert!((read.channels[1][1] + 0.5).abs() < 1e-3);
@@ -330,7 +330,7 @@ mod tests {
     #[test]
     fn mono_becomes_stereo() {
         let audio = Audio::from_channels(48_000, vec![vec![0.1, 0.2]]).unwrap();
-        let stereo = audio.stereo().unwrap();
+        let stereo = audio.to_stereo().unwrap();
         assert_eq!(stereo.channel_count(), 2);
         assert_eq!(stereo.channels[0], stereo.channels[1]);
     }
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn mono_averages_stereo_channels() {
         let audio = Audio::from_channels(16_000, vec![vec![1.0, 0.5], vec![0.0, 0.5]]).unwrap();
-        let mono = audio.mono().unwrap();
+        let mono = audio.to_mono().unwrap();
         assert_eq!(mono.channel_count(), 1);
         assert_eq!(mono.channels[0], vec![0.5, 0.5]);
     }
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn mono_keeps_sample_rate_and_rejects_empty_audio() {
         let audio = Audio::from_channels(16_000, vec![vec![0.25, -0.25]]).unwrap();
-        let mono = audio.mono().unwrap();
+        let mono = audio.to_mono().unwrap();
         assert_eq!(mono.sample_rate, 16_000);
         assert_eq!(mono.channels[0], vec![0.25, -0.25]);
 
@@ -354,7 +354,7 @@ mod tests {
             sample_rate: 16_000,
             channels: Vec::new(),
         };
-        assert!(empty.mono().is_err());
+        assert!(empty.to_mono().is_err());
     }
 
     #[test]
@@ -363,7 +363,7 @@ mod tests {
             sample_rate: 48_000,
             channels: vec![vec![0.0, 0.0], vec![0.0]],
         };
-        assert!(audio.stereo().is_err());
-        assert!(audio.mono().is_err());
+        assert!(audio.to_stereo().is_err());
+        assert!(audio.to_mono().is_err());
     }
 }

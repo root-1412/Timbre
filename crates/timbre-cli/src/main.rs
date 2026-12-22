@@ -249,7 +249,7 @@ fn catalog(json: bool, task: Option<String>) -> Result<()> {
         println!(
             "{:<26} {:<20} {:<8} {:>7} MB  {}",
             model.id,
-            model.task.short(),
+            model.task.slug(),
             model.engine.to_string(),
             model.total_size_mb(),
             model.name
@@ -277,7 +277,7 @@ fn models(command: ModelsCommand) -> Result<()> {
                 println!(
                     "{:<26} {:<20} {:>8}  {}",
                     model.id,
-                    model.task.short(),
+                    model.task.slug(),
                     model.files.len(),
                     model.name
                 );

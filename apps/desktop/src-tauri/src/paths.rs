@@ -74,7 +74,7 @@ pub(crate) fn validate_output_root(
     std::fs::canonicalize(&root).map_err(|error| error.to_string())
 }
 
-pub(crate) fn separation_output_dir(
+pub(crate) fn new_separation_run_dir(
     default_subdir: &str,
     settings: &TimbreSettings,
     approved: &HashSet<PathBuf>,

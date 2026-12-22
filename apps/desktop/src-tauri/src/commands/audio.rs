@@ -15,7 +15,7 @@ use timbre_engine::pipeline::{SAMPLE_RATE as SEPARATION_SAMPLE_RATE, SeparationO
 use timbre_engine::wav::{read_wav, write_pcm16};
 
 use crate::media::{command_available, probe_duration};
-use crate::paths::{app_data_root, separation_output_dir};
+use crate::paths::{app_data_root, new_separation_run_dir};
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -60,7 +60,7 @@ fn create_run_output_dir(
     settings: &TimbreSettings,
     approved: &HashSet<PathBuf>,
 ) -> Result<PathBuf, String> {
-    let output_dir = separation_output_dir(subdir, settings, approved)?;
+    let output_dir = new_separation_run_dir(subdir, settings, approved)?;
     std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
     // The asset protocol only serves the app's own storage. A validated custom
     // output folder is outside that scope, so grant just this run's folder.
@@ -304,7 +304,7 @@ pub(crate) async fn run_music_separation(
 }
 
 #[tauri::command]
-pub(crate) async fn prepare_audio(path: String) -> Result<String, String> {
+pub(crate) async fn decode_to_cached_wav(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let output = decode_audio_to_cache(
             &app_data_root(),

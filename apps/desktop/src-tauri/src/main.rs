@@ -17,7 +17,7 @@ use timbre_core::settings::TimbreSettings;
 use crate::commands::{
     app_version, check_update, download_update, export_transcript, get_catalog, get_dashboard,
     get_settings, import_model, install_update, list_installed_models, open_download_page,
-    open_path, pick_output_folder, preflight_separation, prepare_audio, probe_hardware,
+    open_path, pick_output_folder, preflight_separation, decode_to_cached_wav, probe_hardware,
     recommend_models, remove_model, render_editor, render_mix, restart_app, run_music_separation,
     run_separation, save_settings, transcribe_audio, verify_model,
 };
@@ -69,7 +69,7 @@ fn main() {
             open_download_page,
             run_separation,
             run_music_separation,
-            prepare_audio,
+            decode_to_cached_wav,
             render_mix,
             render_editor,
             transcribe_audio,

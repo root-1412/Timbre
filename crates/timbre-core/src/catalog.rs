@@ -51,7 +51,7 @@ impl Task {
         }
     }
 
-    pub fn short(self) -> &'static str {
+    pub fn slug(self) -> &'static str {
         match self {
             Task::CleanMedia => "clean-media",
             Task::Music4Stem => "music-4stem",
@@ -64,7 +64,7 @@ impl Task {
 
 impl fmt::Display for Task {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.short())
+        f.write_str(self.slug())
     }
 }
 
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn task_round_trip() {
         for task in Task::ALL {
-            let parsed: Task = task.short().parse().unwrap();
+            let parsed: Task = task.slug().parse().unwrap();
             assert_eq!(parsed, task);
         }
     }

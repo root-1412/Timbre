@@ -102,7 +102,7 @@ impl TranscribeModel {
         let pcm = if audio.channels.len() == 1 {
             &audio.channels[0]
         } else {
-            mono = audio.mono()?;
+            mono = audio.to_mono()?;
             &mono.channels[0]
         };
 

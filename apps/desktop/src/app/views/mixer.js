@@ -410,7 +410,7 @@ async function importStem(sourcePath, overrides = {}) {
   updateTransport();
 
   try {
-    const decoded = await invoke("prepare_audio", { path: sourcePath });
+    const decoded = await invoke("decode_to_cached_wav", { path: sourcePath });
     if (!mix.stems.includes(stem)) return;
     stem.decodedPath = decoded;
     stem.buffer = await decodeFile(decoded, await ensureContext());
