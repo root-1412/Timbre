@@ -8,7 +8,7 @@ use std::path::Path;
 
 use anyhow::{Result, anyhow};
 use serde::Serialize;
-use timbre_engine::Audio;
+use timbre_engine::wav::Audio;
 
 /// Backend name CrispASR uses for the Cohere Transcribe GGUF models.
 const BACKEND: &str = "cohere_v2";

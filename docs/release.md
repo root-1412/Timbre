@@ -102,7 +102,7 @@ GStreamer asset plugin.
 ## Packaging the Windows installer
 
 From Windows, run this from a Visual Studio Developer PowerShell, or use
-`./scripts/build-windows.ps1` from the repo root, which loads the MSVC
+`./apps/desktop/scripts/build-windows.ps1` from the repo root, which loads the MSVC
 developer environment first:
 
 ```powershell

@@ -22,7 +22,7 @@ installer small.
 From PowerShell at the repository root:
 
 ```powershell
-.\scripts\build-windows.ps1
+.\apps\desktop\scripts\build-windows.ps1
 ```
 
 Or from `apps\desktop` inside a **Visual Studio Developer PowerShell**
@@ -61,7 +61,7 @@ bundling to copy the CrispASR DLLs from the CrispASR build tree into
 `src-tauri\target\release`; the vendored `ort-sys` patch places `DirectML.dll`
 from the ONNX Runtime package there too. The staging script also copies
 `vcomp140.dll` from `VCToolsRedistDir` (preferring the `x64` folder) or
-`%SystemRoot%\System32`; `scripts/build-windows.ps1` loads the MSVC developer
+`%SystemRoot%\System32`; `apps/desktop/scripts/build-windows.ps1` loads the MSVC developer
 environment so `VCToolsRedistDir` is available. `windows-hooks.nsh` packs those
 DLLs into the installer and removes them on uninstall. `bundleVCRuntime`
 includes the base Visual C++ runtime DLLs, not OpenMP.

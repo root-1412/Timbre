@@ -1,7 +1,7 @@
 # Build Timbre Desktop on Windows.
 #
 # Run from the repository root in PowerShell:
-#   .\scripts\build-windows.ps1
+#   .\apps\desktop\scripts\build-windows.ps1
 #
 # Requirements: Rust stable, Node.js 20+, Visual Studio C++ Build Tools,
 # WebView2 runtime, and FFmpeg/FFprobe (on PATH, or TIMBRE_FFMPEG /
@@ -46,7 +46,7 @@ foreach ($tool in @($ffmpeg, $ffprobe)) {
     }
 }
 
-Push-Location "apps\desktop"
+Push-Location (Join-Path $PSScriptRoot "..")
 try {
     if (-not (Test-Path "node_modules")) {
         npm install

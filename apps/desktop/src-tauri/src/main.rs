@@ -9,20 +9,21 @@ use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use timbre_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
-use timbre_core::catalog::Task;
-use timbre_core::modelstore::ModelStore;
+use timbre_core::catalog::{ModelCatalog, ModelFile, Task};
+use timbre_core::hardware::{HardwareProfile, current_platform_key};
+use timbre_core::modelstore::{InstalledModel, ModelStore};
 use timbre_core::recommend::{Recommendation, Recommender};
+use timbre_core::settings::TimbreSettings;
 use timbre_core::update::{
-    download_asset, verified_update_asset, verify_asset_signature, verify_downloaded_asset,
+    UpdateAsset, UpdateManifest, download_asset, verified_update_asset, verify_asset_signature,
+    verify_downloaded_asset,
 };
+use timbre_engine::bs_roformer::{BsRoformerModel, MusicSeparationOptions};
+use timbre_engine::edit::{EditOptions, render_edit};
+use timbre_engine::mix::MixInput;
+use timbre_engine::pipeline::{SeparationOptions, separate_file};
+use timbre_engine::wav::{read_wav, write_pcm16};
 use url::Url;
-use timbre_core::{
-    current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TimbreSettings,
-    UpdateAsset, UpdateManifest,
-};
-use timbre_engine::{
-    separate_file, BsRoformerModel, MixInput, MusicSeparationOptions, SeparationOptions,
-};
 
 #[derive(Serialize)]
 struct TaskRecommendations {
@@ -101,7 +102,7 @@ struct UpdateCheck {
     latest: String,
     update_available: bool,
     notes: String,
-    asset: Option<timbre_core::UpdateAsset>,
+    asset: Option<UpdateAsset>,
 }
 
 #[derive(Serialize)]
@@ -425,7 +426,7 @@ fn pick_output_folder(
 async fn verify_model(
     path: String,
     model_id: String,
-) -> Result<Vec<timbre_core::ModelFile>, String> {
+) -> Result<Vec<ModelFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = ModelCatalog::builtin().map_err(|error| error.to_string())?;
         let entry = catalog
@@ -441,7 +442,7 @@ async fn verify_model(
 async fn import_model(
     path: String,
     model_id: String,
-) -> Result<timbre_core::InstalledModel, String> {
+) -> Result<InstalledModel, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let catalog = ModelCatalog::builtin().map_err(|error| error.to_string())?;
         let entry = catalog
@@ -925,7 +926,7 @@ async fn run_music_separation(
 
         let temporary = cache_audio_path();
         decode_to_wav(&input_path, &temporary, 44_100, 2)?;
-        let input = match timbre_engine::read_wav(&temporary) {
+        let input = match read_wav(&temporary) {
             Ok(input) => input,
             Err(error) => {
                 let _ = std::fs::remove_file(&temporary);
@@ -1064,12 +1065,12 @@ async fn render_mix(
             return Err("add at least one audible stem".to_string());
         }
 
-        let mixed = timbre_engine::render_mix(&inputs, master_gain_db)
+        let mixed = timbre_engine::mix::render_mix(&inputs, master_gain_db)
             .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        timbre_engine::wav::write_pcm16(Path::new(&output_path), &mixed, 1.0)
+        write_pcm16(Path::new(&output_path), &mixed, 1.0)
             .map_err(|error| error.to_string())?;
         Ok(output_path)
     })
@@ -1081,17 +1082,17 @@ async fn render_mix(
 async fn render_editor(
     source_path: String,
     output_path: String,
-    options: timbre_engine::EditOptions,
+    options: EditOptions,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let audio = timbre_engine::wav::read_wav(Path::new(&source_path))
             .map_err(|error| error.to_string())?;
-        let edited = timbre_engine::render_edit(&audio, &options)
+        let edited = render_edit(&audio, &options)
             .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
-        timbre_engine::wav::write_pcm16(Path::new(&output_path), &edited, 1.0)
+        write_pcm16(Path::new(&output_path), &edited, 1.0)
             .map_err(|error| error.to_string())?;
         Ok(output_path)
     })

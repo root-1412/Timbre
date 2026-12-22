@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
 use ed25519_dalek::{Signer, SigningKey};
 use semver::Version;
-use timbre_core::ModelStore;
+use timbre_core::modelstore::ModelStore;
 use timbre_core::update::{UpdateAsset, UpdateManifest, update_signing_payload};
 
 const UPDATE_SIGNING_KEY_ENV: &str = "TIMBRE_UPDATE_SIGNING_KEY";

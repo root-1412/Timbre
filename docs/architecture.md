@@ -15,6 +15,9 @@
 | Layer | Choice |
 |---|---|
 | Core logic | **Rust** (`crates/timbre-core`) |
+| Audio engine | **Rust** (`crates/timbre-engine`) with ONNX Runtime (`ort`) |
+| Transcription | **Rust** wrapper (`crates/timbre-asr`) around CrispASR |
+| Release tooling | **Rust** (`crates/timbre-release`) + `timbre` CLI (`crates/timbre-cli`) |
 | Desktop UI | **Tauri v2** + system webview + plain HTML/CSS/JS (Vite) |
 | Android UI | Native **Kotlin + Jetpack Compose** app (`apps/android`) |
 | Model runtime | **ONNX Runtime** (`ort`) first; CrispASR for Cohere transcription; libDF for DeepFilterNet; audio.cpp for GGUF |
@@ -39,12 +42,21 @@ Compose.
 ## Workspace
 
 ```
-crates/timbre-core/     platform-independent logic (no UI)
-crates/timbre-cli/      `timbre` CLI: doctor, catalog, models, update
-apps/desktop/             Tauri shell (Rust + web UI)
-apps/android/             Native Kotlin + Jetpack Compose shell
+crates/timbre-core/     platform-independent logic: hardware, catalog, store, updates
+crates/timbre-engine/   audio I/O, STFT, separation pipelines, mix and edit
+crates/timbre-asr/      CrispASR transcription wrapper (standalone workspace)
+crates/timbre-release/  latest.json manifest and signing helper
+crates/timbre-cli/      `timbre` CLI: doctor, catalog, models, update, separate
+apps/desktop/           Tauri shell (Rust + web UI), excluded from root workspace
+apps/android/           Native Kotlin + Jetpack Compose shell
 assets/catalog/models.json bundled catalog
 ```
+
+The root `Cargo.toml` workspace contains `timbre-core`, `timbre-engine`,
+`timbre-cli`, and `timbre-release`. `apps/desktop/src-tauri` is excluded and
+builds with its own lockfile. `crates/timbre-asr` declares its own `[workspace]`
+so the native CrispASR build stays out of root workspace builds and tests; the
+desktop crate depends on it by path.
 
 ### Core modules
 
@@ -57,8 +69,9 @@ assets/catalog/models.json bundled catalog
 | `update` | Parse update manifests, compare versions, verify artifacts |
 
 The core has no Tauri dependency, so it is unit-tested on every platform and
-reused by the CLI and the desktop shell. The Android app shares the catalog
-JSON and currently mirrors the catalog/recommendation flow in Kotlin.
+reused by the CLI, engine, release helper, and desktop shell. The Android app
+shares the catalog JSON and currently mirrors the catalog/recommendation flow
+in Kotlin.
 
 ## Data flow: model recommendation
 

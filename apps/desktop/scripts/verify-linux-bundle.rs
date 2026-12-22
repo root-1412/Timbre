@@ -12,12 +12,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const RUNTIME_LIBS: &[&str] = &[
-    "libcrispasr.so.1",
-    "libggml.so.1",
-    "libggml-base.so.1",
-    "libggml-cpu.so.1",
-];
+#[path = "runtime_stage.rs"]
+#[allow(dead_code)]
+mod runtime_stage;
+
+use runtime_stage::RUNTIME_LIBRARIES;
 
 fn main() {
     if let Err(error) = run() {
@@ -217,7 +216,7 @@ fn verify_binary(binary: &Path, resource_dir: &Path, plugins: &[PathBuf]) -> Res
 }
 
 fn verify_runtime_libs(lib_dir: &Path, expected_dir: &Path) -> Result<(), String> {
-    for name in RUNTIME_LIBS {
+    for &(_, name) in RUNTIME_LIBRARIES {
         let path = lib_dir.join(name);
         if !path.is_file() {
             return Err(format!(
@@ -229,7 +228,7 @@ fn verify_runtime_libs(lib_dir: &Path, expected_dir: &Path) -> Result<(), String
         let info = elf_dynamic(&path)?;
         let runpath = info.runpath.unwrap_or_default();
         // libggml-base has no bundled dependencies and therefore no RUNPATH.
-        let needs_origin = *name != "libggml-base.so.1";
+        let needs_origin = name != "libggml-base.so.1";
         if runpath.contains('/') || (needs_origin && runpath != "$ORIGIN") {
             return Err(format!(
                 "{} must use the $ORIGIN RUNPATH, found {:?}",

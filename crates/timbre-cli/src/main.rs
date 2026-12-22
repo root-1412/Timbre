@@ -3,12 +3,12 @@ use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
-use timbre_core::catalog::Task;
+use timbre_core::catalog::{ModelCatalog, ModelEntry, Task};
+use timbre_core::hardware::{HardwareProfile, current_platform_key};
 use timbre_core::modelstore::ModelStore;
 use timbre_core::recommend::{Recommendation, Recommender};
-use timbre_core::update::{UpdateManifest, verified_update_asset, verify_asset};
-use timbre_core::{HardwareProfile, ModelCatalog, ModelEntry, current_platform_key};
-use timbre_engine::{SeparationOptions, separate_file};
+use timbre_core::update::{UpdateAsset, UpdateManifest, verified_update_asset, verify_asset};
+use timbre_engine::pipeline::{SeparationOptions, separate_file};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -468,7 +468,7 @@ fn update(command: UpdateCommand) -> Result<()> {
             let Some(sha256) = sha256 else {
                 return Err(anyhow!("pass --manifest or --sha256"));
             };
-            let asset = timbre_core::UpdateAsset {
+            let asset = UpdateAsset {
                 url: String::new(),
                 sha256,
                 size_bytes: None,

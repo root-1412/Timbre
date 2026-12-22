@@ -12,8 +12,8 @@ project, which is archived under `safe to delete/` for reference.
 
 ## Status
 
-**Milestone 1 — Rust core.** The workspace builds a platform-independent core
-crate and a CLI that already:
+**Milestone 1 — Rust core.** The root workspace builds the platform-independent
+core, audio engine, and release helper crates plus the CLI. The core already:
 
 - detects the local CPU, RAM, disk and instruction sets;
 - loads a bundled model catalog with verified SHA-256 hashes;
@@ -26,8 +26,10 @@ crate and a CLI that already:
 the device, the recommended model per task, the install-page button, the
 file/folder import flow and the installed-model list.
 
-The old Kotlin app is **not** a runtime dependency; it is only a source of
-feature contracts and proven audio math.
+The workspace also contains the audio engine (`timbre-engine`), the standalone
+CrispASR transcription wrapper (`timbre-asr`), and the release helper
+(`timbre-release`). The old Kotlin app is **not** a runtime dependency; it is
+only a source of feature contracts and proven audio math.
 
 ## Requirements
 
@@ -159,15 +161,22 @@ without shipping a new app.
 ## Repository layout
 
 ```
-Cargo.toml                     Rust workspace
-crates/timbre-core/          hardware, catalog, recommendations, model store, updates
-crates/timbre-cli/           `timbre` command line
-apps/desktop/                  Tauri v2 desktop shell (Rust + web UI)
+Cargo.toml                     Rust workspace (core, CLI, engine, release helper)
+crates/timbre-core/            hardware, catalog, recommendations, model store, updates
+crates/timbre-engine/          WAV/STFT, separation pipelines, mixing and editing
+crates/timbre-asr/             CrispASR transcription wrapper (standalone workspace)
+crates/timbre-release/         signed release-manifest helper
+crates/timbre-cli/             `timbre` command line
+apps/desktop/                  Tauri v2 desktop shell (excluded from root workspace)
 apps/android/                  Kotlin + Jetpack Compose Android shell
 assets/catalog/models.json     bundled model catalog (verified hashes)
 docs/architecture.md           stack, platform plan and decisions
 docs/model-catalog.md          catalog schema and current entries
 ```
+
+The desktop crate is built from `apps/desktop/src-tauri` with its own lockfile.
+`crates/timbre-asr` is a standalone crate/workspace because CrispASR's native
+build is kept out of the root `cargo test --workspace` run.
 
 ## Privacy
 
