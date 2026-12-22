@@ -76,24 +76,32 @@ mod tests {
 
     #[test]
     fn plugin_candidates_follow_home_appdir_exe_and_system_order() {
-        assert_eq!(
-            plugin_candidates(None, None, None),
-            vec![PathBuf::from("/usr/lib/Timbre/gstreamer-1.0")]
-        );
+        let system = PathBuf::from("/usr/lib/Timbre").join("gstreamer-1.0");
+        assert_eq!(plugin_candidates(None, None, None), vec![system.clone()]);
+        let home = PathBuf::from("home");
+        let appdir = PathBuf::from("app");
+        let exe_dir = PathBuf::from("exe");
         let candidates = plugin_candidates(
-            Some(PathBuf::from("/home/user")),
-            Some(PathBuf::from("/app")),
-            Some(PathBuf::from("/opt/timbre/bin")),
+            Some(home.clone()),
+            Some(appdir.clone()),
+            Some(exe_dir.clone()),
         );
         assert_eq!(
             candidates.first().unwrap(),
-            &PathBuf::from("/home/user/.local/lib/Timbre/gstreamer-1.0")
+            &home
+                .join(".local")
+                .join("lib")
+                .join("Timbre")
+                .join("gstreamer-1.0")
         );
-        assert!(candidates.contains(&PathBuf::from("/app/usr/lib/Timbre/gstreamer-1.0")));
-        assert!(candidates.contains(&PathBuf::from("/opt/timbre/bin/gstreamer-1.0")));
-        assert_eq!(
-            candidates.last().unwrap(),
-            &PathBuf::from("/usr/lib/Timbre/gstreamer-1.0")
-        );
+        assert!(candidates.contains(
+            &appdir
+                .join("usr")
+                .join("lib")
+                .join("Timbre")
+                .join("gstreamer-1.0")
+        ));
+        assert!(candidates.contains(&exe_dir.join("gstreamer-1.0")));
+        assert_eq!(candidates.last().unwrap(), &system);
     }
 }

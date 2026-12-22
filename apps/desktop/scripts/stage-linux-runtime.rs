@@ -87,7 +87,7 @@ mod tests {
         fs::create_dir_all(&directory).unwrap();
 
         let error = run_with(directory.clone()).unwrap_err();
-        assert!(error.contains("no CrispASR build tree"), "{error}");
+        assert!(error.contains("no CrispASR build tree"), "{}", error);
         assert!(directory.is_dir());
         let _ = fs::remove_dir_all(&directory);
     }

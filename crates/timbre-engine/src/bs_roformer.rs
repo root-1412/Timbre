@@ -258,9 +258,9 @@ where
         let mut weighted: [[Vec<f32>; 2]; STEMS] =
             std::array::from_fn(|_| [Vec::new(), Vec::new()]);
         for stem in 0..STEMS {
-            for channel in 0..2 {
+            for (channel, spec) in specs.iter().enumerate() {
                 let samples = stft.inverse_from_spectrum(
-                    &specs[channel],
+                    spec,
                     &out_real[stem][channel],
                     &out_imag[stem][channel],
                     chunk_samples,
