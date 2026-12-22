@@ -62,6 +62,7 @@ desktop crate depends on it by path.
 
 | Module | Responsibility |
 |---|---|
+| `paths` | App-data and temp directory layout |
 | `hardware` | Probe CPU/RAM/disk/features locally |
 | `cache` | Own decoded-audio cache paths and pruning |
 | `media` | Decode input media through the external FFmpeg executable |

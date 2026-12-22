@@ -1,22 +1,18 @@
 use std::path::Path;
 
 use tauri::Emitter;
-use timbre_core::media::decode_to_wav;
+use timbre_core::cache::new_decoded_audio_temp_path;
+use timbre_core::media::TemporaryAudio;
+use timbre_asr::{CHANNELS as TRANSCRIBE_CHANNELS, SAMPLE_RATE as TRANSCRIBE_SAMPLE_RATE};
 use timbre_core::settings::TimbreSettings;
 
-use crate::paths::cache_audio_path;
+use crate::paths::app_data_root;
 
 /// Progress stages reported with the `transcription-progress` event.
 const STAGE_LOADING_MODEL: &str = "Loading model";
 const STAGE_TRANSCRIBING: &str = "Transcribing";
 const STAGE_DONE: &str = "Done";
 const STAGE_FAILED: &str = "Failed";
-
-/// Sample rate the transcription backend expects.
-const TRANSCRIBE_SAMPLE_RATE: u32 = 16_000;
-
-/// Channel count the transcription backend expects: one track only.
-const TRANSCRIBE_CHANNELS: u32 = 1;
 
 /// Emit one `transcription-progress` event for the transcribe view.
 fn emit_transcription_progress(app: &tauri::AppHandle, fraction: f32, stage: &str) {
@@ -43,39 +39,28 @@ pub(crate) async fn transcribe_audio(
         let threads = settings.effective_threads();
 
         // The backend wants 16 kHz mono PCM, so decode the source once into
-        // the cache, as a single track, and mix the channels down before the
-        // model sees it.
-        let temporary = cache_audio_path();
-        if let Err(error) = decode_to_wav(
+        // the cache as a single track; timbre-asr validates the format.
+        let temporary = match TemporaryAudio::decode_at(
+            new_decoded_audio_temp_path(&app_data_root()),
             &input_path,
-            &temporary,
             TRANSCRIBE_SAMPLE_RATE,
             TRANSCRIBE_CHANNELS,
         ) {
-            let _ = std::fs::remove_file(&temporary);
-            emit_transcription_progress(&app, 0.0, STAGE_FAILED);
-            return Err(error.to_string());
-        }
-        let decoded = match timbre_engine::wav::read_wav(&temporary) {
-            Ok(audio) => audio,
-            Err(error) => {
-                let _ = std::fs::remove_file(&temporary);
-                emit_transcription_progress(&app, 0.0, STAGE_FAILED);
-                return Err(error.to_string());
-            }
-        };
-        let _ = std::fs::remove_file(&temporary);
-        let audio = match decoded.mono() {
             Ok(audio) => audio,
             Err(error) => {
                 emit_transcription_progress(&app, 0.0, STAGE_FAILED);
                 return Err(error.to_string());
             }
         };
-        // Release the decoded buffer before the model is loaded, so the
-        // samples are not held in memory twice during inference.
-        drop(decoded);
-
+        let decoded = match timbre_engine::wav::read_wav(temporary.path()) {
+            Ok(audio) => audio,
+            Err(error) => {
+                drop(temporary);
+                emit_transcription_progress(&app, 0.0, STAGE_FAILED);
+                return Err(error.to_string());
+            }
+        };
+        drop(temporary);
         emit_transcription_progress(&app, 0.05, STAGE_LOADING_MODEL);
         let model = match timbre_asr::TranscribeModel::load(Path::new(&model_path), threads) {
             Ok(model) => model,
@@ -92,7 +77,7 @@ pub(crate) async fn transcribe_audio(
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
         };
-        match model.transcribe(&audio, &options) {
+        match model.transcribe(&decoded, &options) {
             Ok(transcript) => {
                 emit_transcription_progress(&app, 1.0, STAGE_DONE);
                 Ok(transcript)

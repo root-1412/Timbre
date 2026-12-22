@@ -325,11 +325,7 @@ pub fn update_download_path(
     if !is_safe_version_segment(version) {
         return Err(UpdateError::InvalidVersion(version.to_string()));
     }
-    let base = root.unwrap_or_else(|| {
-        dirs::data_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Timbre")
-    });
+    let base = root.unwrap_or_else(crate::paths::app_data_root_or_temp);
     Ok(base
         .join("updates")
         .join(version)

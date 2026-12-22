@@ -3,6 +3,7 @@
 //! Platform-independent logic shared by the desktop app, the Android shell and
 //! the `timbre` CLI:
 //!
+//! - [`paths`] owns the Timbre app-data and temp directory layout.
 //! - [`hardware`] probes the device locally so a fitting model can be suggested.
 //! - [`cache`] owns decoded-audio cache paths and pruning.
 //! - [`media`] decodes input media through the external FFmpeg executable.
@@ -25,6 +26,7 @@ pub mod media;
 
 mod atomic;
 pub mod modelstore;
+pub mod paths;
 pub mod preflight;
 pub mod recommend;
 pub mod settings;

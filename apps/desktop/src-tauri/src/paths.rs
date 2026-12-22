@@ -5,13 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use timbre_core::settings::TimbreSettings;
 
 pub(crate) fn app_data_root() -> PathBuf {
-    dirs::data_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Timbre")
+    timbre_core::paths::app_data_root_or_temp()
 }
 
 pub(crate) fn app_temp_root() -> PathBuf {
-    std::env::temp_dir().join("Timbre")
+    timbre_core::paths::app_temp_root()
 }
 
 fn path_is_within(path: &Path, root: &Path) -> bool {
@@ -99,10 +97,6 @@ pub(crate) fn separation_output_dir(
 
 pub(crate) fn cache_audio_dir() -> PathBuf {
     timbre_core::cache::decoded_audio_dir(&app_data_root())
-}
-
-pub(crate) fn cache_audio_path() -> PathBuf {
-    timbre_core::cache::new_decoded_audio_path(&app_data_root())
 }
 
 #[cfg(test)]

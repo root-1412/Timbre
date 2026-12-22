@@ -86,8 +86,8 @@ impl ModelStore {
 
     /// The default per-user store, e.g. `~/.local/share/Timbre` on Linux.
     pub fn default_store() -> Result<Self, ModelStoreError> {
-        let base = dirs::data_dir().ok_or(ModelStoreError::NoDataDir)?;
-        Ok(ModelStore::open(base.join("Timbre")))
+        let base = crate::paths::app_data_root().ok_or(ModelStoreError::NoDataDir)?;
+        Ok(ModelStore::open(base))
     }
 
     pub fn root(&self) -> &Path {

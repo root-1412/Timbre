@@ -46,10 +46,7 @@ impl Default for TimbreSettings {
 
 impl TimbreSettings {
     pub fn default_path() -> PathBuf {
-        dirs::data_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Timbre")
-            .join("settings.json")
+        crate::paths::app_data_root_or_temp().join("settings.json")
     }
 
     /// Load settings from the default path, distinguishing missing files from

@@ -24,26 +24,7 @@ impl BanditModel {
     /// Returns [`EngineError::Model`] when the ONNX Runtime session cannot be
     /// configured or the model file cannot be loaded.
     pub fn load(path: &Path, threads: usize) -> Result<Self> {
-        let threads = threads.max(1);
-        let session = Session::builder()
-            .map_err(|error| {
-                EngineError::Model(format!(
-                    "could not create the ONNX Runtime session builder: {error}"
-                ))
-            })?
-            .with_intra_threads(threads)
-            .map_err(|error| {
-                EngineError::Model(format!(
-                    "could not set the ONNX Runtime thread count: {error}"
-                ))
-            })?
-            .commit_from_file(path)
-            .map_err(|error| {
-                EngineError::Model(format!(
-                    "could not load Bandit model {}: {error}",
-                    path.display()
-                ))
-            })?;
+        let (session, threads) = crate::onnx::load_session("Bandit", path, threads)?;
         Ok(BanditModel { session, threads })
     }
 

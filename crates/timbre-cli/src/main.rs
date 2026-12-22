@@ -509,8 +509,8 @@ fn separate(
     .with_context(|| format!("could not separate {}", input.display()))?;
     eprintln!("\r100%  done                                ");
     println!("Stems written to {}", result.output_dir.display());
-    for name in ["dialogue.wav", "music.wav", "effects.wav", "clean.wav"] {
-        println!("  {}", result.output_dir.join(name).display());
+    for path in result.output_paths() {
+        println!("  {}", path.display());
     }
     println!(
         "Peak clean {:.3}, RMS {:.1} dBFS",

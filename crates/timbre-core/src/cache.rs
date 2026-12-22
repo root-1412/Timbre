@@ -1,5 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::media::{MediaError, TemporaryAudio};
+
+static DECODED_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// Maximum number of decoded audio files kept in the cache.
 pub const MAX_DECODED_AUDIO_FILES: usize = 64;
@@ -9,13 +14,46 @@ pub fn decoded_audio_dir(data_root: &Path) -> PathBuf {
     data_root.join("cache").join("audio")
 }
 
-/// Allocate a new `decoded-*.wav` path under the app data root.
-pub fn new_decoded_audio_path(data_root: &Path) -> PathBuf {
+fn decoded_audio_stem() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    decoded_audio_dir(data_root).join(format!("decoded-{nanos}.wav"))
+    let sequence = DECODED_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    format!("decoded-{nanos}-{}-{sequence}", std::process::id())
+}
+
+/// Allocate a new `decoded-*.wav` path under the app data root.
+pub fn new_decoded_audio_path(data_root: &Path) -> PathBuf {
+    decoded_audio_dir(data_root).join(format!("{}.wav", decoded_audio_stem()))
+}
+
+/// Allocate a temporary `decoded-*.tmp.wav` path under the app data root.
+pub fn new_decoded_audio_temp_path(data_root: &Path) -> PathBuf {
+    decoded_audio_dir(data_root).join(format!("{}.tmp.wav", decoded_audio_stem()))
+}
+
+/// Decode `input` into a new cached WAV, finalizing and pruning atomically.
+///
+/// The caller receives the final cache path; partial decodes are removed on
+/// failure and older cached files are pruned to `max_files`.
+pub fn decode_audio_to_cache(
+    data_root: &Path,
+    input: &str,
+    sample_rate: u32,
+    channels: u32,
+    max_files: usize,
+) -> Result<PathBuf, MediaError> {
+    let output = new_decoded_audio_path(data_root);
+    let temporary = TemporaryAudio::decode_at(
+        output.with_extension("tmp.wav"),
+        input,
+        sample_rate,
+        channels,
+    )?;
+    temporary.persist(&output)?;
+    let _ = prune_audio_cache(&decoded_audio_dir(data_root), Some(&output), max_files);
+    Ok(output)
 }
 
 fn is_decoded_audio(name: &str) -> bool {

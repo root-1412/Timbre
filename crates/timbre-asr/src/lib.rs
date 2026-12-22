@@ -16,6 +16,12 @@ use timbre_engine::wav::Audio;
 /// Backend name CrispASR uses for the Cohere Transcribe GGUF models.
 const BACKEND: &str = "cohere_v2";
 
+/// Sample rate required by the transcription backend.
+pub const SAMPLE_RATE: u32 = 16_000;
+
+/// Channel count the transcription backend is prepared to receive (mono).
+pub const CHANNELS: u32 = 1;
+
 /// Silence, in seconds, between two words that starts a new subtitle cue.
 const CUE_MAX_GAP_SECONDS: f64 = 0.8;
 
@@ -86,15 +92,19 @@ impl TranscribeModel {
         self.threads
     }
 
-    /// Transcribe mono audio into a [`Transcript`].
+    /// Transcribe audio into a [`Transcript`].
     ///
-    /// The audio is expected to be 16 kHz mono float PCM; only the first
-    /// channel is used, so callers should mix multi-channel input down first.
+    /// The audio must be 16 kHz float PCM. Multi-channel input is mixed down to
+    /// mono inside this boundary.
     pub fn transcribe(&self, audio: &Audio, options: &TranscribeOptions) -> Result<Transcript> {
-        let pcm = audio
-            .channels
-            .first()
-            .ok_or_else(|| anyhow!("audio has no channels to transcribe"))?;
+        validate_audio_format(audio)?;
+        let mono;
+        let pcm = if audio.channels.len() == 1 {
+            &audio.channels[0]
+        } else {
+            mono = audio.mono()?;
+            &mono.channels[0]
+        };
 
         let requested = options
             .language
@@ -132,6 +142,19 @@ impl TranscribeModel {
             text,
         })
     }
+}
+
+fn validate_audio_format(audio: &Audio) -> Result<()> {
+    if audio.sample_rate != SAMPLE_RATE {
+        return Err(anyhow!(
+            "transcription requires {SAMPLE_RATE} Hz audio, got {} Hz",
+            audio.sample_rate
+        ));
+    }
+    if audio.channels.is_empty() {
+        return Err(anyhow!("audio has no channels to transcribe"));
+    }
+    Ok(())
 }
 
 fn clamp_thread_count(threads: usize) -> usize {
@@ -276,6 +299,22 @@ mod tests {
         assert_eq!(clamp_thread_count(0), 1);
         assert_eq!(clamp_thread_count(4), 4);
         assert_eq!(clamp_thread_count(usize::MAX), i32::MAX as usize);
+    }
+
+    #[test]
+    fn transcribe_boundary_requires_the_backend_sample_rate() {
+        let wrong = Audio::from_channels(48_000, vec![vec![0.0; 10]]).unwrap();
+        let error = validate_audio_format(&wrong).unwrap_err();
+        assert!(error.to_string().contains("16000"), "{error}");
+        assert!(error.to_string().contains("48000"), "{error}");
+
+        let valid = Audio::from_channels(SAMPLE_RATE, vec![vec![0.0; 10]]).unwrap();
+        assert!(validate_audio_format(&valid).is_ok());
+        let empty = Audio {
+            sample_rate: SAMPLE_RATE,
+            channels: Vec::new(),
+        };
+        assert!(validate_audio_format(&empty).is_err());
     }
 
     #[test]

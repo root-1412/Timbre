@@ -10,6 +10,7 @@ pub mod bs_roformer;
 pub mod edit;
 pub mod error;
 pub mod mix;
+mod onnx;
 pub mod pipeline;
 pub mod stft;
 pub mod wav;

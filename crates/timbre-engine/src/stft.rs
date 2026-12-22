@@ -166,14 +166,7 @@ impl Stft {
             mask.len() >= spec.bins * spec.frames * 2,
             "mask is too small for the spectrum"
         );
-
-        let n = self.n_fft;
-        let pad = n / 2;
-        let mut out = vec![0f32; length + n];
-        let mut weight = vec![0f32; length + n];
-        let mut buffer = vec![Complex32::default(); n];
-
-        for frame in 0..spec.frames {
+        self.inverse_overlap_add(spec, length, |buffer, frame| {
             for (bin, slot) in buffer.iter_mut().take(spec.bins).enumerate() {
                 let index = spec.index(bin, frame);
                 let m = index * 2;
@@ -184,7 +177,7 @@ impl Stft {
                 *slot = Complex32::new(sr * mr - si * mi, sr * mi + si * mr);
             }
             for (bin, slot) in buffer.iter_mut().enumerate().skip(spec.bins) {
-                let mirror = n - bin;
+                let mirror = self.n_fft - bin;
                 let index = spec.index(mirror, frame);
                 let m = index * 2;
                 let sr = spec.re[index];
@@ -193,22 +186,7 @@ impl Stft {
                 let mi = mask[m + 1];
                 *slot = Complex32::new(sr * mr - si * mi, -(sr * mi + si * mr));
             }
-
-            self.inverse.process(&mut buffer);
-            let offset = frame * self.hop;
-            for i in 0..n {
-                let w = self.window[i];
-                out[offset + i] += buffer[i].re * self.inverse_scale * w;
-                weight[offset + i] += w * w;
-            }
-        }
-
-        let mut result = vec![0f32; length];
-        for i in 0..length {
-            let w = weight[pad + i];
-            result[i] = if w > 1e-8 { out[pad + i] / w } else { 0.0 };
-        }
-        result
+        })
     }
 
     /// Reconstruct `length` samples from an already-masked spectrum.
@@ -231,7 +209,25 @@ impl Stft {
             re.len() >= expected && im.len() >= expected,
             "spectrum is too small for the stated shape"
         );
+        self.inverse_overlap_add(spec, length, |buffer, frame| {
+            for (bin, slot) in buffer.iter_mut().take(spec.bins).enumerate() {
+                let index = spec.index(bin, frame);
+                *slot = Complex32::new(re[index], im[index]);
+            }
+            for (bin, slot) in buffer.iter_mut().enumerate().skip(spec.bins) {
+                let mirror = self.n_fft - bin;
+                let index = spec.index(mirror, frame);
+                *slot = Complex32::new(re[index], -im[index]);
+            }
+        })
+    }
 
+    fn inverse_overlap_add(
+        &self,
+        spec: &Spectrum,
+        length: usize,
+        mut fill_frame: impl FnMut(&mut [Complex32], usize),
+    ) -> Vec<f32> {
         let n = self.n_fft;
         let pad = n / 2;
         let mut out = vec![0f32; length + n];
@@ -239,16 +235,7 @@ impl Stft {
         let mut buffer = vec![Complex32::default(); n];
 
         for frame in 0..spec.frames {
-            for (bin, slot) in buffer.iter_mut().take(spec.bins).enumerate() {
-                let index = spec.index(bin, frame);
-                *slot = Complex32::new(re[index], im[index]);
-            }
-            for (bin, slot) in buffer.iter_mut().enumerate().skip(spec.bins) {
-                let mirror = n - bin;
-                let index = spec.index(mirror, frame);
-                *slot = Complex32::new(re[index], -im[index]);
-            }
-
+            fill_frame(&mut buffer, frame);
             self.inverse.process(&mut buffer);
             let offset = frame * self.hop;
             for i in 0..n {

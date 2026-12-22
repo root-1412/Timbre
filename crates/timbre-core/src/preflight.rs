@@ -52,34 +52,26 @@ pub struct PreflightInput {
 /// temporary WAV and four stem WAVs: roughly five copies of 384 KB/s, plus
 /// half a gigabyte of headroom for the model's scratch files.
 pub fn separation_workspace_mb(duration_secs: f64) -> u64 {
-    const MB_PER_SECOND: f64 = 1.92;
-    const HEADROOM_MB: u64 = 512;
-    if !duration_secs.is_finite() || duration_secs <= 0.0 {
-        return HEADROOM_MB;
-    }
-    (duration_secs * MB_PER_SECOND).ceil() as u64 + HEADROOM_MB
+    scaled_mb(duration_secs, 1.92, 512)
 }
 
 /// Disk needed for BS-RoFormer 4-stem separation: the decoded input, the
 /// temporary f32 stems and the four pcm16 output stems, plus headroom.
 pub fn music_separation_workspace_mb(duration_secs: f64) -> u64 {
-    const MB_PER_SECOND: f64 = 2.5;
-    const HEADROOM_MB: u64 = 512;
-    if !duration_secs.is_finite() || duration_secs <= 0.0 {
-        return HEADROOM_MB;
-    }
-    (duration_secs * MB_PER_SECOND).ceil() as u64 + HEADROOM_MB
+    scaled_mb(duration_secs, 2.5, 512)
 }
 
 /// RAM needed to hold the decoded input and the streaming working set during
 /// BS-RoFormer 4-stem separation.
 pub fn music_separation_ram_mb(duration_secs: f64) -> u64 {
-    const MB_PER_SECOND: f64 = 0.4;
-    const HEADROOM_MB: u64 = 512;
+    scaled_mb(duration_secs, 0.4, 512)
+}
+
+fn scaled_mb(duration_secs: f64, mb_per_second: f64, headroom_mb: u64) -> u64 {
     if !duration_secs.is_finite() || duration_secs <= 0.0 {
-        return HEADROOM_MB;
+        return headroom_mb;
     }
-    (duration_secs * MB_PER_SECOND).ceil() as u64 + HEADROOM_MB
+    (duration_secs * mb_per_second).ceil() as u64 + headroom_mb
 }
 
 /// Check the resources a job needs against what the machine has.

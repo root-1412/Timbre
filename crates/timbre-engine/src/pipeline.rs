@@ -37,6 +37,22 @@ pub struct SeparationResult {
     pub effects: Audio,
     pub clean: Audio,
     pub output_dir: PathBuf,
+    pub dialogue_path: PathBuf,
+    pub music_path: PathBuf,
+    pub effects_path: PathBuf,
+    pub clean_path: PathBuf,
+}
+
+impl SeparationResult {
+    /// Written stem paths in dialogue, music, effects, clean order.
+    pub fn output_paths(&self) -> [&Path; 4] {
+        [
+            &self.dialogue_path,
+            &self.music_path,
+            &self.effects_path,
+            &self.clean_path,
+        ]
+    }
 }
 
 /// Separate a 48 kHz WAV into dialogue, music, effects and a clean mix.
@@ -123,10 +139,14 @@ where
     std::fs::create_dir_all(output_dir)
         .with_context(|| format!("could not create {}", output_dir.display()))?;
     // Stems keep 6 dB of headroom, like the old app.
-    wav::write_pcm16(&output_dir.join("dialogue.wav"), &dialogue, 0.5)?;
-    wav::write_pcm16(&output_dir.join("music.wav"), &music, 0.5)?;
-    wav::write_pcm16(&output_dir.join("effects.wav"), &effects, 0.5)?;
-    wav::write_f32(&output_dir.join("clean.wav"), &clean, 1.0)?;
+    let dialogue_path = output_dir.join("dialogue.wav");
+    let music_path = output_dir.join("music.wav");
+    let effects_path = output_dir.join("effects.wav");
+    let clean_path = output_dir.join("clean.wav");
+    wav::write_pcm16(&dialogue_path, &dialogue, 0.5)?;
+    wav::write_pcm16(&music_path, &music, 0.5)?;
+    wav::write_pcm16(&effects_path, &effects, 0.5)?;
+    wav::write_f32(&clean_path, &clean, 1.0)?;
 
     Ok(SeparationResult {
         dialogue,
@@ -134,6 +154,10 @@ where
         effects,
         clean,
         output_dir: output_dir.to_path_buf(),
+        dialogue_path,
+        music_path,
+        effects_path,
+        clean_path,
     })
 }
 

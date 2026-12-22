@@ -168,12 +168,14 @@ pub fn current_platform_key() -> String {
 }
 
 fn free_disk_mb() -> Option<u64> {
-    let data_dir = dirs::data_dir().unwrap_or_else(std::env::temp_dir);
-    let app_dir = data_dir.join("Timbre");
+    let app_dir = crate::paths::app_data_root_or_temp();
     let probe = if app_dir.exists() {
-        app_dir.as_path()
+        app_dir
     } else {
-        data_dir.as_path()
+        app_dir
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(std::env::temp_dir)
     };
     fs2::available_space(probe)
         .ok()

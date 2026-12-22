@@ -1,6 +1,6 @@
 //! Media helpers that shell out to external tools.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +23,12 @@ pub enum MediaError {
         input: String,
         output: String,
         detail: String,
+    },
+    #[error("could not finalize decoded audio `{path}`: {source}")]
+    Finalize {
+        path: String,
+        #[source]
+        source: std::io::Error,
     },
 }
 
@@ -88,4 +94,67 @@ pub fn decode_to_wav(
         });
     }
     Ok(())
+}
+
+/// A decoded WAV file that is removed on drop unless persisted elsewhere.
+pub struct TemporaryAudio {
+    path: PathBuf,
+}
+
+impl TemporaryAudio {
+    /// Decode `input` to `path`, removing partial output on any failure.
+    ///
+    /// # Errors
+    /// Returns [`MediaError`] when FFmpeg fails or the directory cannot be
+    /// created.
+    pub fn decode_at(
+        path: PathBuf,
+        input: &str,
+        sample_rate: u32,
+        channels: u32,
+    ) -> Result<Self, MediaError> {
+        let audio = Self { path };
+        decode_to_wav(input, &audio.path, sample_rate, channels)?;
+        Ok(audio)
+    }
+
+    /// Decode `input` to `directory/file_name`, removing partial output on any
+    /// failure.
+    ///
+    /// # Errors
+    /// Returns [`MediaError`] when FFmpeg fails or the directory cannot be
+    /// created.
+    pub fn decode_in(
+        directory: &Path,
+        file_name: &str,
+        input: &str,
+        sample_rate: u32,
+        channels: u32,
+    ) -> Result<Self, MediaError> {
+        Self::decode_at(directory.join(file_name), input, sample_rate, channels)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Atomically move the decoded file to `destination`.
+    ///
+    /// # Errors
+    /// Returns [`MediaError::Finalize`] when the rename fails; the temporary
+    /// file is still removed on drop.
+    pub fn persist(self, destination: &Path) -> Result<(), MediaError> {
+        crate::atomic::replace_file(&self.path, destination).map_err(|source| {
+            MediaError::Finalize {
+                path: destination.display().to_string(),
+                source,
+            }
+        })
+    }
+}
+
+impl Drop for TemporaryAudio {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
