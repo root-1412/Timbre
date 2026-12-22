@@ -90,6 +90,32 @@ export const ACCENTS = [
   { id: "orange", label: "Orange", color: "#fdba74" },
 ];
 
+export const DENSITY_OPTIONS = [
+  { id: "compact", label: "Compact" },
+  { id: "comfortable", label: "Comfortable" },
+];
+
+export const RADIUS_OPTIONS = [
+  { id: "soft", label: "Soft" },
+  { id: "round", label: "Round" },
+];
+
+export const MOTION_OPTIONS = [
+  { id: "full", label: "Full" },
+  { id: "reduced", label: "Reduced" },
+];
+
+export const FONT_SCALE_OPTIONS = [
+  { id: "90", label: "90%" },
+  { id: "100", label: "100%" },
+  { id: "110", label: "110%" },
+];
+
+export const DENSITIES = DENSITY_OPTIONS.map((option) => option.id);
+export const RADII = RADIUS_OPTIONS.map((option) => option.id);
+export const MOTIONS = MOTION_OPTIONS.map((option) => option.id);
+export const FONT_SCALES = FONT_SCALE_OPTIONS.map((option) => option.id);
+
 export const STORAGE = {
   theme: "timbre.theme",
   accent: "timbre.accent",

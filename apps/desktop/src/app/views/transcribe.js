@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 
 import { AUDIO_EXTENSIONS } from "../audio.js";
 import { button, h, toast } from "../dom.js";
@@ -32,7 +32,7 @@ export function transcriptionModels(appState) {
   return (appState?.installed ?? []).filter((model) => model.task === "transcription");
 }
 
-function exportStem() {
+function transcriptExportStem() {
   const name = baseName(activeState?.transcribe?.inputPath ?? "");
   const stem = name.replace(/\.[^.]+$/, "");
   return stem || "transcript";
@@ -311,13 +311,12 @@ export async function runTranscription() {
   const transcribe = activeState.transcribe;
   const installed = transcriptionModels(activeState);
   const model = installed.find((entry) => entry.id === transcribe.modelId);
-  const modelPath = model?.files?.[0]?.path;
 
   if (!transcribe.inputPath) {
     toast("Choose an audio or video file first.", "error");
     return;
   }
-  if (!modelPath) {
+  if (!model?.files?.[0]?.path) {
     toast("Install a transcription model first.", "error");
     return;
   }
@@ -331,7 +330,7 @@ export async function runTranscription() {
 
   try {
     const result = await invoke("transcribe_audio", {
-      modelPath,
+      modelId: model.id,
       inputPath: transcribe.inputPath,
       language: transcribe.language === "auto" ? null : transcribe.language,
     });
@@ -392,8 +391,8 @@ export async function exportTranscript(kind) {
   }
 
   try {
-    const path = await save({
-      defaultPath: `${exportStem()}.${format.extension}`,
+    const path = await invoke("pick_output_file", {
+      defaultName: `${transcriptExportStem()}.${format.extension}`,
       filters: [{ name: format.label, extensions: [format.extension] }],
     });
     if (!path) return;

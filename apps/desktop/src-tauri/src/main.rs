@@ -8,20 +8,26 @@ mod state;
 #[cfg(test)]
 mod test_support;
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use tauri::Manager;
-use timbre_core::cache::{MAX_DECODED_AUDIO_FILES, prune_audio_cache};
+use timbre_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
 use timbre_core::settings::TimbreSettings;
 
-use crate::commands::{
-    app_version, check_update, download_update, export_transcript, get_catalog, get_dashboard,
-    get_settings, import_model, install_update, list_installed_models, open_download_page,
-    open_path, pick_output_folder, preflight_separation, decode_to_cached_wav, probe_hardware,
-    recommend_models, remove_model, render_editor, render_mix, restart_app, run_music_separation,
-    run_separation, save_settings, transcribe_audio, verify_model,
+use crate::commands::app::{
+    app_version, get_catalog, get_dashboard, get_settings, pick_output_folder, probe_hardware,
+    recommend_models, restart_app, save_settings,
 };
-use crate::paths::cache_audio_dir;
+use crate::commands::audio::{
+    decode_to_cached_wav, preflight_separation, render_edit, render_mix, run_music_separation,
+    run_separation,
+};
+use crate::commands::files::{export_transcript, open_download_page, open_path, pick_output_file};
+use crate::commands::models::{import_model, list_installed_models, remove_model, verify_model};
+use crate::commands::transcription::transcribe_audio;
+use crate::commands::update::{check_update, download_update, install_update};
+use crate::paths::{cache_audio_dir, validate_output_root};
 use crate::platform::setup_asset_media_plugin;
 use crate::state::AppState;
 
@@ -34,7 +40,8 @@ fn main() {
         .setup(|app| {
             if let Ok(settings) = TimbreSettings::load() {
                 if let Some(output_dir) = settings.output_dir.as_deref() {
-                    if let Ok(canonical) = std::fs::canonicalize(output_dir) {
+                    let unapproved = HashSet::new();
+                    if let Ok(canonical) = validate_output_root(output_dir, &unapproved) {
                         if canonical.is_dir() {
                             app.state::<Arc<AppState>>().approve_output_dir(canonical);
                         }
@@ -59,6 +66,7 @@ fn main() {
             app_version,
             save_settings,
             pick_output_folder,
+            pick_output_file,
             verify_model,
             import_model,
             remove_model,
@@ -71,7 +79,7 @@ fn main() {
             run_music_separation,
             decode_to_cached_wav,
             render_mix,
-            render_editor,
+            render_edit,
             transcribe_audio,
             export_transcript,
             open_path,

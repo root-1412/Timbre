@@ -32,14 +32,14 @@ impl BanditModel {
         self.threads
     }
 
-    /// Run one chunk and return the three masks laid out
-    /// `[3][bins][frames][2]`.
+    /// Predict the three masks for one chunk, laid out `[3][bins][frames][2]`
+    /// (dialogue, music, effects).
     ///
     /// # Errors
     /// Returns [`EngineError::Inference`] when the input tensor cannot be built,
     /// ONNX Runtime fails, or the output shape is not the expected
     /// `[1, 3, bins, frames, 2]`.
-    pub fn run(&mut self, spec: &Spectrum, model_scale: f32) -> Result<Vec<f32>> {
+    pub fn predict_masks(&mut self, spec: &Spectrum, model_scale: f32) -> Result<Vec<f32>> {
         let bins = spec.bins();
         let frames = spec.frames();
 
@@ -72,14 +72,10 @@ fn pack_spectrum(spec: &Spectrum, model_scale: f32) -> Vec<f32> {
     input
 }
 
-fn extract_masks(
-    data: &[f32],
-    shape: &impl std::fmt::Debug,
-    bins: usize,
-    frames: usize,
-) -> Result<Vec<f32>> {
+fn extract_masks(data: &[f32], shape: &[i64], bins: usize, frames: usize) -> Result<Vec<f32>> {
     let expected = 3 * bins * frames * 2;
-    if data.len() != expected {
+    let expected_shape = [1i64, 3, bins as i64, frames as i64, 2];
+    if shape != expected_shape.as_slice() || data.len() != expected {
         return Err(EngineError::Inference(format!(
             "Bandit returned {} floats with shape {:?}; expected {} ([1,3,{}, {},2])",
             data.len(),
@@ -124,5 +120,7 @@ mod tests {
         assert_eq!(masks.len(), 3 * 2 * 4 * 2);
         let error = extract_masks(&[0.0; 3], &[1, 3, 2, 4, 2], 2, 4).unwrap_err();
         assert!(error.to_string().contains("expected"));
+        let wrong_shape = extract_masks(&[0.0; 3 * 2 * 4 * 2], &[1, 3, 4, 2, 2], 2, 4).unwrap_err();
+        assert!(wrong_shape.to_string().contains("expected"));
     }
 }

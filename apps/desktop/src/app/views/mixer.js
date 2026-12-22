@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 
 import {
   AUDIO_EXTENSIONS,
@@ -16,6 +16,7 @@ import {
   MIX_PAN_MAX,
   MIX_PAN_MIN,
   mixDurationSeconds,
+  mixLoopRegion,
 } from "../audio.js";
 import { button, h, slider, toast } from "../dom.js";
 import { baseName } from "../format.js";
@@ -102,10 +103,7 @@ function currentPositionMs() {
 }
 
 function loopRegion() {
-  const totalMs = durationSeconds() * 1000;
-  const start = clamp(mix.loopStartMs, 0, totalMs);
-  const end = mix.loopEndMs > start ? clamp(mix.loopEndMs, 0, totalMs) : totalMs;
-  return { start, end: Math.max(start + 1, end), totalMs };
+  return mixLoopRegion(mix.stems, mix.loopStartMs, mix.loopEndMs);
 }
 
 async function startPlayback(fromMs = 0) {
@@ -122,6 +120,7 @@ async function startPlayback(fromMs = 0) {
 
   const audioContext = await ensureContext();
   stopSources();
+  if (masterGain) masterGain.gain.value = dbToGain(mix.masterGainDb);
 
   const { start: loopStart, end: loopEnd } = loopRegion();
   let positionMs = clamp(fromMs, 0, total * 1000);
@@ -175,13 +174,18 @@ function tick() {
     }
   }
 
-  if (mix.loop) {
+  const totalMs = durationSeconds() * 1000;
+  if (mix.loop && totalMs > 0) {
     const region = loopRegion();
-    if (positionMs >= region.end) {
+    if (region.end > region.start && positionMs >= region.end) {
       void startPlayback(region.start);
       return;
     }
-  } else if (positionMs >= durationSeconds() * 1000) {
+    if (positionMs >= totalMs) {
+      stopPlayback();
+      return;
+    }
+  } else if (totalMs <= 0 || positionMs >= totalMs) {
     stopPlayback();
     return;
   }
@@ -344,9 +348,16 @@ function renderStems() {
   refs.stemList.replaceChildren(...mix.stems.map(addStemRow));
 }
 
+function clampLoopValues(totalMs) {
+  if (!(totalMs > 0)) return;
+  mix.loopStartMs = clamp(mix.loopStartMs, 0, Math.max(0, totalMs - 1));
+  if (mix.loopEndMs > 0) mix.loopEndMs = clamp(mix.loopEndMs, 0, totalMs);
+}
+
 function updateTransport() {
   if (!refs) return;
   const totalMs = durationSeconds() * 1000;
+  clampLoopValues(totalMs);
   refs.seek.max = String(Math.max(1, Math.round(totalMs)));
   if (!playback.dragging) refs.seek.value = String(Math.round(playback.positionMs));
   refs.time.textContent = `${formatDuration(playback.positionMs / 1000)} / ${formatDuration(
@@ -355,6 +366,8 @@ function updateTransport() {
   refs.playPause.textContent = playback.playing ? "Pause" : "Play";
   refs.loopStart.max = String(Math.max(0, Math.round(totalMs)));
   refs.loopEnd.max = String(Math.max(0, Math.round(totalMs)));
+  refs.loopStart.value = String(Math.round(mix.loopStartMs));
+  refs.loopEnd.value = String(Math.round(mix.loopEndMs));
   refs.loopStart.disabled = !mix.loop;
   refs.loopEnd.disabled = !mix.loop;
   refs.export.disabled = !mix.stems.some((stem) => stem.decodedPath);
@@ -435,7 +448,7 @@ function removeStem(stem) {
   updateTransport();
 }
 
-async function exportMix() {
+export async function exportMix() {
   const stems = buildMixExportStems(mix.stems, anySolo());
   if (!stems.length) {
     toast("Add at least one audible stem before exporting.", "error");
@@ -444,8 +457,8 @@ async function exportMix() {
 
   let outputPath;
   try {
-    outputPath = await save({
-      defaultPath: `${mix.projectName || "mix"}.wav`,
+    outputPath = await invoke("pick_output_file", {
+      defaultName: `${mix.projectName || "mix"}.wav`,
       filters: [{ name: "WAV", extensions: ["wav"] }],
     });
   } catch (error) {
@@ -499,7 +512,7 @@ function saveMixProject() {
   toast(`Saved “${project.name}”.`, "success");
 }
 
-async function loadProject(project) {
+export async function loadProject(project) {
   stopPlayback();
   stopSources();
   mix.stems = [];
@@ -513,16 +526,16 @@ async function loadProject(project) {
   if (refs) {
     refs.nameInput.value = project.name;
     refs.loop.checked = mix.loop;
-    refs.loopStart.value = String(Math.round(mix.loopStartMs));
-    refs.loopEnd.value = String(Math.round(mix.loopEndMs));
     refs.master.value = String(mix.masterGainDb);
   }
+  applyLiveControls();
   renderStems();
   updateTransport();
   for (const spec of (data.stems ?? []).slice(0, MAX_STEMS)) {
     if (!spec || !spec.sourcePath) continue;
     await importStem(spec.sourcePath, spec);
   }
+  applyLiveControls();
   updateTransport();
 }
 
@@ -589,8 +602,11 @@ function build() {
   });
   loopStart.value = String(Math.round(mix.loopStartMs));
   loopStart.addEventListener("change", () => {
-    mix.loopStartMs = Math.max(0, Number(loopStart.value) || 0);
-    loopStart.value = String(Math.round(mix.loopStartMs));
+    mix.loopStartMs = clamp(
+      Number(loopStart.value) || 0,
+      0,
+      Math.max(0, durationSeconds() * 1000 - 1),
+    );
     updateTransport();
   });
   const loopEnd = h("input", {
@@ -602,8 +618,7 @@ function build() {
   });
   loopEnd.value = String(Math.round(mix.loopEndMs));
   loopEnd.addEventListener("change", () => {
-    mix.loopEndMs = Math.max(0, Number(loopEnd.value) || 0);
-    loopEnd.value = String(Math.round(mix.loopEndMs));
+    mix.loopEndMs = clamp(Number(loopEnd.value) || 0, 0, Math.max(0, durationSeconds() * 1000));
     updateTransport();
   });
 
@@ -718,9 +733,5 @@ export function unmount() {
   playback.playing = false;
   playback.positionMs = 0;
   stopSources();
-}
-
-export function dispose() {
-  unmount();
 }
 

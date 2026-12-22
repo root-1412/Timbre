@@ -2,10 +2,13 @@ import { baseName } from "./format.js";
 import { parseTab } from "./nav.js";
 import {
   ACCENTS,
+  DENSITIES,
+  FONT_SCALES,
   isHexColor,
   isValidAccent,
   isValidTheme,
-  readSetting,
+  MOTIONS,
+  RADII,
   resolveTheme,
   STORAGE,
 } from "./themes.js";
@@ -32,62 +35,96 @@ function accentInk(hex) {
   return luminance > 0.45 ? "#07110d" : "#ffffff";
 }
 
-const DENSITIES = ["compact", "comfortable"];
-const RADII = ["soft", "round"];
-const MOTIONS = ["full", "reduced"];
-const FONT_SCALES = ["90", "100", "110"];
+export function createInitialState({ search = "", storage = null } = {}) {
+  const params = new URLSearchParams(search ?? "");
+  const param = (name) => params.get(name);
+  const read = (key, fallback) => {
+    try {
+      return storage?.getItem(key) ?? fallback;
+    } catch {
+      return fallback;
+    }
+  };
 
-const initialTheme = queryParam("theme");
-const initialAccent = queryParam("accent");
-const initialDensity = queryParam("density");
-const initialRadius = queryParam("radius");
-const initialMotion = queryParam("motion");
-const initialFontScale = queryParam("fontScale");
-const initialInput = queryParam("input");
-const autorun = queryParam("autorun") === "1";
-const initialStudioMode = queryParam("mode") === "music" ? "music" : "clean";
+  const initialTheme = param("theme");
+  const initialAccent = param("accent");
+  const initialDensity = param("density");
+  const initialRadius = param("radius");
+  const initialMotion = param("motion");
+  const initialFontScale = param("fontScale");
+  const initialInput = param("input");
+  const autorun = param("autorun") === "1";
+  const initialStudioMode = param("mode") === "music" ? "music" : "clean";
 
-export const state = {
-  tab: parseTab(readSetting(STORAGE.tab, "home")),
-  hardware: null,
-  catalog: null,
-  tasks: [],
-  installed: [],
-  settings: null,
-  pendingProject: null,
-  studio: {
-    mode: initialStudioMode,
-    inputPath: initialInput,
-    inputName: initialInput ? baseName(initialInput) : null,
-    autorun,
-    modelId: null,
-    running: false,
-    progress: 0,
-    stage: "",
-    result: null,
-  },
-  transcribe: {
-    inputPath: null,
-    inputName: null,
-    modelId: null,
-    language: "auto",
-    running: false,
-    stage: "",
-    progress: 0,
-    result: null,
-  },
-  theme: isValidTheme(initialTheme) ? initialTheme : readSetting(STORAGE.theme, "dark"),
-  accent: isValidAccent(initialAccent) ? initialAccent : readSetting(STORAGE.accent, "mint"),
-  density: DENSITIES.includes(initialDensity) ? initialDensity : readSetting(STORAGE.density, "comfortable"),
-  radius: RADII.includes(initialRadius) ? initialRadius : readSetting(STORAGE.radius, "soft"),
-  motion: MOTIONS.includes(initialMotion) ? initialMotion : readSetting(STORAGE.motion, "full"),
-  fontScale: FONT_SCALES.includes(initialFontScale) ? initialFontScale : readSetting(STORAGE.fontScale, "100"),
-  activeJobs: 0,
-  loading: true,
-  dashboardLoadedAt: 0,
-  dashboardLoading: false,
-  error: null,
-};
+  return {
+    tab: parseTab(read(STORAGE.tab, "home")),
+    hardware: null,
+    catalog: null,
+    tasks: [],
+    installed: [],
+    settings: null,
+    pendingProject: null,
+    studio: {
+      mode: initialStudioMode,
+      inputPath: initialInput,
+      inputName: initialInput ? baseName(initialInput) : null,
+      autorun,
+      modelId: null,
+      running: false,
+      progress: 0,
+      stage: "",
+      result: null,
+    },
+    transcribe: {
+      inputPath: null,
+      inputName: null,
+      modelId: null,
+      language: "auto",
+      running: false,
+      stage: "",
+      progress: 0,
+      result: null,
+    },
+    theme: isValidTheme(initialTheme) ? initialTheme : read(STORAGE.theme, "dark"),
+    accent: isValidAccent(initialAccent) ? initialAccent : read(STORAGE.accent, "mint"),
+    density: DENSITIES.includes(initialDensity)
+      ? initialDensity
+      : read(STORAGE.density, "comfortable"),
+    radius: RADII.includes(initialRadius) ? initialRadius : read(STORAGE.radius, "soft"),
+    motion: MOTIONS.includes(initialMotion) ? initialMotion : read(STORAGE.motion, "full"),
+    fontScale: FONT_SCALES.includes(initialFontScale)
+      ? initialFontScale
+      : read(STORAGE.fontScale, "100"),
+    activeJobs: 0,
+    loading: true,
+    dashboardLoadedAt: 0,
+    dashboardLoading: false,
+    error: null,
+  };
+}
+
+export let state = createInitialState();
+
+export function initializeState(options = {}) {
+  let search = options.search;
+  let storage = options.storage;
+  if (search === undefined) {
+    try {
+      search = window.location?.search ?? "";
+    } catch {
+      search = "";
+    }
+  }
+  if (storage === undefined) {
+    try {
+      storage = window.localStorage;
+    } catch {
+      storage = null;
+    }
+  }
+  state = createInitialState({ search, storage });
+  return state;
+}
 
 export function applyAppearance() {
   if (!isValidTheme(state.theme)) state.theme = "dark";

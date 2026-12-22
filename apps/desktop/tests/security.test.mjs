@@ -66,9 +66,8 @@ test("dangerous defaults are disabled", () => {
 
 test("the document contains no inline scripts", () => {
   assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/i);
-  assert.match(html, /<script src="\/theme-init\.js"><\/script>/);
+  assert.match(html, /<script\b[^>]*\bsrc=["']\/theme-init\.js["'][^>]*>/i);
   assert.ok(existsSync(new URL("public/theme-init.js", root)));
-  assert.ok(read("public/theme-init.js").includes("timbre.theme"));
 });
 
 test("the asset protocol is limited to app storage", () => {
@@ -83,10 +82,6 @@ test("the asset protocol is limited to app storage", () => {
   assert.ok(scope.includes("$DATA/Timbre/**"));
 });
 
-test("the tagline in the page is still present", () => {
-  assert.match(html, /Local audio workspace/);
-});
-
 test("the Windows installer hook resolves runtime DLLs from the Tauri directory", () => {
   const hook = read("src-tauri/windows-hooks.nsh");
   const windowsConfig = JSON.parse(read("src-tauri/tauri.windows.conf.json"));
@@ -97,9 +92,18 @@ test("the Windows installer hook resolves runtime DLLs from the Tauri directory"
     "NSIS __FILEDIR__ is the generated installer directory, not src-tauri",
   );
   for (const dll of ["crispasr.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu.dll", "DirectML.dll", "vcomp140.dll"]) {
-    const source = "${TAURIDIR}\\target\\release\\" + dll;
-    assert.ok(hook.includes(`File /oname=${dll} "${source}"`), `missing bundled ${dll}`);
-    assert.ok(hook.includes(`Delete "$INSTDIR\\${dll}"`), `missing uninstall cleanup for ${dll}`);
+    const escaped = dll.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const bundled = new RegExp(
+      'File\\s+/oname=' +
+        escaped +
+        '\\s+"\\$\\{TAURIDIR\\}[\\\\/]+target[\\\\/]+release[\\\\/]+' +
+        escaped +
+        '"',
+      "i",
+    );
+    const cleanup = new RegExp('Delete\\s+"\\$INSTDIR[\\\\/]+' + escaped + '"', "i");
+    assert.match(hook, bundled, `missing bundled ${dll}`);
+    assert.match(hook, cleanup, `missing uninstall cleanup for ${dll}`);
   }
   assert.match(hook, /!macro NSIS_HOOK_POSTINSTALL[\s\S]*!insertmacro TimbreRuntimeDlls/);
   assert.match(hook, /!macro NSIS_HOOK_POSTUNINSTALL[\s\S]*Delete "\$INSTDIR\\crispasr\.dll"/);

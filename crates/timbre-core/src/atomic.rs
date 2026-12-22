@@ -15,9 +15,12 @@ pub(crate) fn temp_sibling(destination: &Path, suffix: &str) -> PathBuf {
     ))
 }
 
-/// Replace `destination` with `temporary`, falling back to removing the
-/// destination first when an atomic rename is not supported (for example on
-/// Windows).
+/// Replace `destination` with `temporary`.
+///
+/// Tries a direct rename first. When an atomic rename over an existing file is
+/// not supported (for example on Windows), the fallback removes `destination`
+/// before retrying the rename; that fallback is not all-or-nothing if the
+/// second rename also fails.
 pub(crate) fn replace_file(temporary: &Path, destination: &Path) -> io::Result<()> {
     if fs::rename(temporary, destination).is_err() {
         let _ = fs::remove_file(destination);

@@ -13,14 +13,54 @@ use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Engine, ModelEntry, ModelFile, Task};
 
+const INSTALLED_INDEX_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ModelStoreError {
     #[error("I/O error: {0}")]
     Io(#[from] io::Error),
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
     #[error("could not find a per-user data directory")]
     NoDataDir,
+    #[error("could not read model index `{path}`: {source}")]
+    IndexRead {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not parse model index `{path}`: {source}")]
+    IndexParse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("could not serialize model index `{path}`: {source}")]
+    IndexSerialize {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("could not write model index `{path}`: {source}")]
+    IndexWrite {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("model index schema version {found} is newer than supported ({supported})")]
+    UnsupportedSchema { found: u32, supported: u32 },
+    #[error("could not {operation} `{path}`: {source}")]
+    PathIo {
+        operation: &'static str,
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not copy `{from}` to `{to}`: {source}")]
+    Copy {
+        from: PathBuf,
+        to: PathBuf,
+        #[source]
+        source: io::Error,
+    },
     #[error("`{file}` does not match model `{model}` (expected {expected}, got {actual})")]
     HashMismatch {
         file: String,
@@ -28,8 +68,6 @@ pub enum ModelStoreError {
         expected: String,
         actual: String,
     },
-    #[error("`{file}` is not one of the files for model `{model}`")]
-    UnknownFile { file: String, model: String },
     #[error("model `{model}` is missing {count} file(s): {files}")]
     MissingFiles {
         model: String,
@@ -73,6 +111,62 @@ struct InstalledIndex {
     models: Vec<InstalledModel>,
 }
 
+/// On-disk model record used to skip installs from retired engines.
+#[derive(Debug, Deserialize)]
+struct StoredInstalledIndex {
+    #[serde(default)]
+    schema_version: u32,
+    #[serde(default)]
+    models: Vec<StoredInstalledModel>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StoredInstalledModel {
+    id: String,
+    name: String,
+    version: String,
+    task: Task,
+    #[serde(deserialize_with = "deserialize_optional_engine")]
+    engine: Option<Engine>,
+    files: Vec<InstalledFile>,
+    installed_at_unix: u64,
+}
+
+fn deserialize_optional_engine<'de, D>(deserializer: D) -> Result<Option<Engine>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = String::deserialize(deserializer)?;
+    Ok(raw.parse::<Engine>().ok())
+}
+
+impl StoredInstalledModel {
+    fn into_installed(self) -> Option<InstalledModel> {
+        let engine = self.engine?;
+        Some(InstalledModel {
+            id: self.id,
+            name: self.name,
+            version: self.version,
+            task: self.task,
+            engine,
+            files: self.files,
+            installed_at_unix: self.installed_at_unix,
+        })
+    }
+}
+
+fn path_io(operation: &'static str, path: &Path, source: io::Error) -> ModelStoreError {
+    ModelStoreError::PathIo {
+        operation,
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn hash_file(path: &Path) -> Result<String, ModelStoreError> {
+    crate::hash::sha256_file(path).map_err(|source| path_io("hash", path, source))
+}
+
 /// The app-owned directory that holds verified models.
 #[derive(Debug, Clone)]
 pub struct ModelStore {
@@ -85,6 +179,10 @@ impl ModelStore {
     }
 
     /// The default per-user store, e.g. `~/.local/share/Timbre` on Linux.
+    ///
+    /// # Errors
+    /// Returns [`ModelStoreError::NoDataDir`] when no per-user data directory
+    /// can be resolved.
     pub fn default_store() -> Result<Self, ModelStoreError> {
         let base = crate::paths::app_data_root().ok_or(ModelStoreError::NoDataDir)?;
         Ok(ModelStore::open(base))
@@ -102,14 +200,14 @@ impl ModelStore {
         self.root.join("installed.json")
     }
 
-    /// Compute the SHA-256 of a file without loading it into memory.
-    pub fn sha256_file(path: &Path) -> Result<String, ModelStoreError> {
-        Ok(crate::hash::sha256_file(path)?)
-    }
-
     /// Find which catalog file (if any) matches `path`.
+    ///
+    /// # Errors
+    /// Returns [`ModelStoreError::PathIo`] when `path` cannot be hashed and
+    /// [`ModelStoreError::HashMismatch`] when the digest matches no catalog
+    /// file for `entry`.
     pub fn identify(path: &Path, entry: &ModelEntry) -> Result<ModelFile, ModelStoreError> {
-        let actual = Self::sha256_file(path)?;
+        let actual = hash_file(path)?;
         let file_name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -145,6 +243,13 @@ impl ModelStore {
 
     /// Verify a downloaded file or folder against the catalog, without
     /// importing it.
+    ///
+    /// # Errors
+    /// Returns [`ModelStoreError::Io`] when `path` does not exist,
+    /// [`ModelStoreError::InvalidPath`] for unsafe catalog file names,
+    /// [`ModelStoreError::HashMismatch`] for a wrong digest,
+    /// [`ModelStoreError::MissingFiles`] for an incomplete folder, and
+    /// [`ModelStoreError::PathIo`] when a file cannot be hashed.
     pub fn verify(path: &Path, entry: &ModelEntry) -> Result<Vec<ModelFile>, ModelStoreError> {
         if !path.exists() {
             return Err(ModelStoreError::Io(io::Error::new(
@@ -163,7 +268,7 @@ impl ModelStore {
             validate_path_component(&file.name)?;
             let candidate = path.join(&file.name);
             if candidate.is_file() {
-                let actual = Self::sha256_file(&candidate)?;
+                let actual = hash_file(&candidate)?;
                 if !actual.eq_ignore_ascii_case(&file.sha256) {
                     return Err(ModelStoreError::HashMismatch {
                         file: file.name.clone(),
@@ -188,6 +293,16 @@ impl ModelStore {
     }
 
     /// Verify and copy a model into the app-owned store.
+    ///
+    /// # Errors
+    /// Returns any verification error from [`ModelStore::verify`],
+    /// [`ModelStoreError::InvalidPath`] for an unsafe model or file name,
+    /// [`ModelStoreError::MissingFiles`] when no source files matched, and
+    /// [`ModelStoreError::IndexRead`], [`ModelStoreError::IndexParse`],
+    /// [`ModelStoreError::IndexSerialize`], [`ModelStoreError::IndexWrite`],
+    /// [`ModelStoreError::PathIo`], or [`ModelStoreError::Copy`] when staging
+    /// or persisting the model fails. Rollback cleanup failures are preserved
+    /// in [`ModelStoreError::RollbackFailed`].
     pub fn import(
         &self,
         path: &Path,
@@ -225,33 +340,44 @@ impl ModelStore {
         let backup = models_dir.join(format!(".previous-{}-{}", entry.id, nanos));
         let mut transaction = ImportRollback::new(staging, destination.clone(), backup);
 
-        let installed_files = stage_model_files(
-            path,
-            &matched,
-            &transaction.staging,
-            &transaction.destination,
-            &entry.id,
-        )?;
+        let prepared = (|| -> Result<(InstalledModel, InstalledIndex), ModelStoreError> {
+            let installed_files = stage_model_files(
+                path,
+                &matched,
+                &transaction.staging,
+                &transaction.destination,
+                &entry.id,
+            )?;
 
-        let installed = InstalledModel {
-            id: entry.id.clone(),
-            name: entry.name.clone(),
-            version: entry.version.clone(),
-            task: entry.task,
-            engine: entry.engine,
-            files: installed_files,
-            installed_at_unix: unix_now(),
+            let installed = InstalledModel {
+                id: entry.id.clone(),
+                name: entry.name.clone(),
+                version: entry.version.clone(),
+                task: entry.task,
+                engine: entry.engine,
+                files: installed_files,
+                installed_at_unix: unix_now(),
+            };
+
+            let mut index = self.load_index()?;
+            index.schema_version = INSTALLED_INDEX_SCHEMA_VERSION;
+            index.models.retain(|model| model.id != installed.id);
+            index.models.push(installed.clone());
+
+            transaction.backup_existing()?;
+            Ok((installed, index))
+        })();
+
+        let (installed, index) = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                let rollback = transaction.rollback();
+                return Err(combine_rollback_error(error, rollback));
+            }
         };
-
-        let mut index = self.load_index()?;
-        index.schema_version = 1;
-        index.models.retain(|model| model.id != installed.id);
-        index.models.push(installed.clone());
-
-        transaction.backup_existing()?;
         if let Err(error) = transaction.commit_staging() {
             let rollback = transaction.rollback();
-            return Err(combine_rollback_error(error.into(), rollback));
+            return Err(combine_rollback_error(error, rollback));
         }
         if let Err(error) = self.save_index(&index) {
             let rollback = transaction.rollback();
@@ -262,10 +388,22 @@ impl ModelStore {
         Ok(installed)
     }
 
+    /// List every model recorded in the installed index.
+    ///
+    /// # Errors
+    /// Returns [`ModelStoreError::IndexRead`], [`ModelStoreError::IndexParse`],
+    /// or [`ModelStoreError::UnsupportedSchema`] when the index cannot be read
+    /// or understood.
     pub fn list(&self) -> Result<Vec<InstalledModel>, ModelStoreError> {
         Ok(self.load_index()?.models)
     }
 
+    /// Look up one installed model by id.
+    ///
+    /// # Errors
+    /// Returns [`ModelStoreError::IndexRead`], [`ModelStoreError::IndexParse`],
+    /// or [`ModelStoreError::UnsupportedSchema`] when the index cannot be read
+    /// or understood.
     pub fn get(&self, id: &str) -> Result<Option<InstalledModel>, ModelStoreError> {
         Ok(self
             .load_index()?
@@ -274,6 +412,13 @@ impl ModelStore {
             .find(|model| model.id == id))
     }
 
+    /// Remove an installed model and its files from the store.
+    ///
+    /// # Errors
+    /// Returns [`ModelStoreError::InvalidPath`] for an unsafe id,
+    /// [`ModelStoreError::NotInstalled`] when the model is absent,
+    /// index read/write errors when `installed.json` cannot be updated, and
+    /// [`ModelStoreError::PathIo`] when the model directory cannot be removed.
     pub fn remove(&self, id: &str) -> Result<(), ModelStoreError> {
         validate_path_component(id)?;
         let mut index = self.load_index()?;
@@ -285,7 +430,8 @@ impl ModelStore {
 
         let directory = self.models_dir().join(id);
         if directory.exists() {
-            fs::remove_dir_all(directory)?;
+            fs::remove_dir_all(&directory)
+                .map_err(|source| path_io("remove model directory", &directory, source))?;
         }
         Ok(())
     }
@@ -295,25 +441,44 @@ impl ModelStore {
         if !path.exists() {
             return Ok(InstalledIndex::default());
         }
-        let json = fs::read_to_string(path)?;
-        let mut value: serde_json::Value = serde_json::from_str(&json)?;
-        // Retired engines such as legacy Whisper records are skipped instead
-        // of breaking the whole installed-model index.
-        if let Some(models) = value.get_mut("models").and_then(serde_json::Value::as_array_mut) {
-            models.retain(|model| {
-                model
-                    .get("engine")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|engine| engine.parse::<Engine>().ok())
-                    .is_some()
+        let json = fs::read_to_string(&path).map_err(|source| ModelStoreError::IndexRead {
+            path: path.clone(),
+            source,
+        })?;
+        let stored: StoredInstalledIndex =
+            serde_json::from_str(&json).map_err(|source| ModelStoreError::IndexParse {
+                path: path.clone(),
+                source,
+            })?;
+        if stored.schema_version > INSTALLED_INDEX_SCHEMA_VERSION {
+            return Err(ModelStoreError::UnsupportedSchema {
+                found: stored.schema_version,
+                supported: INSTALLED_INDEX_SCHEMA_VERSION,
             });
         }
-        Ok(serde_json::from_value(value)?)
+        // Retired engines such as legacy Whisper records are skipped instead
+        // of breaking the whole installed-model index.
+        let models = stored
+            .models
+            .into_iter()
+            .filter_map(StoredInstalledModel::into_installed)
+            .collect();
+        Ok(InstalledIndex {
+            schema_version: INSTALLED_INDEX_SCHEMA_VERSION,
+            models,
+        })
     }
 
     fn save_index(&self, index: &InstalledIndex) -> Result<(), ModelStoreError> {
-        let json = serde_json::to_string_pretty(index)?;
-        crate::atomic::write_file_atomic(&self.index_path(), json)?;
+        let path = self.index_path();
+        let json = serde_json::to_string_pretty(index).map_err(|source| {
+            ModelStoreError::IndexSerialize {
+                path: path.clone(),
+                source,
+            }
+        })?;
+        crate::atomic::write_file_atomic(&path, json)
+            .map_err(|source| ModelStoreError::IndexWrite { path, source })?;
         Ok(())
     }
 }
@@ -326,7 +491,8 @@ fn stage_model_files(
     destination: &Path,
     model_id: &str,
 ) -> Result<Vec<InstalledFile>, ModelStoreError> {
-    fs::create_dir_all(staging)?;
+    fs::create_dir_all(staging)
+        .map_err(|source| path_io("create staging directory", staging, source))?;
     let mut installed_files = Vec::with_capacity(matched.len());
     for file in matched {
         let input = if source.is_file() {
@@ -367,16 +533,19 @@ impl ImportRollback {
         }
     }
 
-    fn backup_existing(&mut self) -> io::Result<()> {
+    fn backup_existing(&mut self) -> Result<(), ModelStoreError> {
         if self.destination.exists() {
-            fs::rename(&self.destination, &self.backup)?;
+            fs::rename(&self.destination, &self.backup).map_err(|source| {
+                path_io("move existing install to backup", &self.destination, source)
+            })?;
             self.had_existing = true;
         }
         Ok(())
     }
 
-    fn commit_staging(&mut self) -> io::Result<()> {
-        fs::rename(&self.staging, &self.destination)?;
+    fn commit_staging(&mut self) -> Result<(), ModelStoreError> {
+        fs::rename(&self.staging, &self.destination)
+            .map_err(|source| path_io("move staged install into place", &self.staging, source))?;
         self.installed = true;
         Ok(())
     }
@@ -430,6 +599,8 @@ impl ImportRollback {
 
 impl Drop for ImportRollback {
     fn drop(&mut self) {
+        // Best-effort cleanup for unwinding paths. Ordinary import failures
+        // call `rollback` explicitly so cleanup failures reach the caller.
         if self.finished {
             return;
         }
@@ -438,7 +609,10 @@ impl Drop for ImportRollback {
     }
 }
 
-fn combine_rollback_error(original: ModelStoreError, rollback: Result<(), String>) -> ModelStoreError {
+fn combine_rollback_error(
+    original: ModelStoreError,
+    rollback: Result<(), String>,
+) -> ModelStoreError {
     match rollback {
         Ok(()) => original,
         Err(rollback) => ModelStoreError::RollbackFailed {
@@ -469,9 +643,13 @@ fn copy_and_verify(
 ) -> Result<(), ModelStoreError> {
     if let Err(error) = fs::copy(source, destination) {
         let _ = fs::remove_file(destination);
-        return Err(error.into());
+        return Err(ModelStoreError::Copy {
+            from: source.to_path_buf(),
+            to: destination.to_path_buf(),
+            source: error,
+        });
     }
-    let actual = match ModelStore::sha256_file(destination) {
+    let actual = match hash_file(destination) {
         Ok(actual) => actual,
         Err(error) => {
             let _ = fs::remove_file(destination);
@@ -742,7 +920,14 @@ mod tests {
         };
         fs::write(&source, b"version two").unwrap();
         let error = store.import(&source, &v2).unwrap_err();
-        assert!(matches!(error, ModelStoreError::Io(_)));
+        assert!(
+            matches!(error, ModelStoreError::IndexWrite { .. }),
+            "{error}"
+        );
+        assert!(
+            error.to_string().contains("installed.json"),
+            "error should name the index path: {error}"
+        );
 
         let models = store.list().unwrap();
         assert_eq!(models.len(), 1);
@@ -762,8 +947,7 @@ mod tests {
         let destination = staging.join("model.bin.tmp");
 
         let error =
-            copy_and_verify(&source, &destination, &sha256(b"expected"), "test-model")
-                .unwrap_err();
+            copy_and_verify(&source, &destination, &sha256(b"expected"), "test-model").unwrap_err();
         match error {
             ModelStoreError::HashMismatch {
                 model,
@@ -831,8 +1015,7 @@ mod tests {
         fs::write(backup.join("model.bin"), b"old").unwrap();
         fs::write(&destination, b"new install is a file").unwrap();
 
-        let mut transaction =
-            ImportRollback::new(staging, destination.clone(), backup.clone());
+        let mut transaction = ImportRollback::new(staging, destination.clone(), backup.clone());
         transaction.had_existing = true;
         transaction.installed = true;
         let rollback_error = transaction.rollback().unwrap_err();
@@ -840,7 +1023,10 @@ mod tests {
             rollback_error.contains("could not restore previous install"),
             "{rollback_error}"
         );
-        assert!(backup.exists(), "the backup should be preserved when restore fails");
+        assert!(
+            backup.exists(),
+            "the backup should be preserved when restore fails"
+        );
         assert!(destination.exists());
 
         let combined = combine_rollback_error(
@@ -897,6 +1083,48 @@ mod tests {
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "cohere-model");
         assert!(store.get("whisper-old").unwrap().is_none());
+    }
+
+    #[test]
+    fn rejects_newer_index_schema_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        fs::create_dir_all(store.root()).unwrap();
+        fs::write(
+            store.root().join("installed.json"),
+            r#"{"schema_version": 2, "models": []}"#,
+        )
+        .unwrap();
+
+        let error = store.list().unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ModelStoreError::UnsupportedSchema {
+                    found: 2,
+                    supported: 1
+                }
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn corrupt_index_error_names_the_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ModelStore::open(directory.path().join("store"));
+        fs::create_dir_all(store.root()).unwrap();
+        fs::write(store.root().join("installed.json"), "{ not json").unwrap();
+
+        let error = store.list().unwrap_err();
+        assert!(
+            matches!(error, ModelStoreError::IndexParse { .. }),
+            "{error}"
+        );
+        assert!(
+            error.to_string().contains("installed.json"),
+            "error should name the index path: {error}"
+        );
     }
 
     #[test]

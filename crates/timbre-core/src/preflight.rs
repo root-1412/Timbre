@@ -61,6 +61,13 @@ pub fn music_separation_workspace_mb(duration_secs: f64) -> u64 {
     scaled_mb(duration_secs, 2.5, 512)
 }
 
+/// RAM needed to hold the decoded input and the working stems during Clean
+/// Media separation. The full-length source and four full-length stems are
+/// kept in memory across channels, so this grows linearly with duration.
+pub fn clean_separation_ram_mb(duration_secs: f64) -> u64 {
+    scaled_mb(duration_secs, 3.85, 512)
+}
+
 /// RAM needed to hold the decoded input and the streaming working set during
 /// BS-RoFormer 4-stem separation.
 pub fn music_separation_ram_mb(duration_secs: f64) -> u64 {
@@ -193,6 +200,15 @@ mod tests {
         assert_eq!(music_separation_workspace_mb(0.0), 512);
         assert_eq!(music_separation_workspace_mb(-5.0), 512);
         assert_eq!(music_separation_workspace_mb(f64::NAN), 512);
+    }
+
+    #[test]
+    fn clean_ram_scales_with_duration() {
+        assert_eq!(clean_separation_ram_mb(600.0), 2_822);
+        assert_eq!(clean_separation_ram_mb(0.0), 512);
+        assert_eq!(clean_separation_ram_mb(-5.0), 512);
+        assert_eq!(clean_separation_ram_mb(f64::NAN), 512);
+        assert!(clean_separation_ram_mb(36_000.0) > 4_096);
     }
 
     #[test]

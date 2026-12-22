@@ -81,7 +81,10 @@ object Recommender {
         }
         requirements.cpuFeatures.forEach { feature ->
             when (feature) {
-                "avx2", "avx512f", "fma" -> warnings += "CPU lacks $feature; inference will be slower"
+                // HardwareProbe only records ARM NEON support; do not claim x86
+                // features are absent when the device capability was not probed.
+                "avx2", "avx512f", "fma" ->
+                    warnings += "CPU feature `$feature` could not be verified on this device"
                 "neon" -> if (!hardware.neon) warnings += "CPU lacks $feature; inference will be slower"
                 else -> warnings += "unknown CPU requirement `$feature` was not checked"
             }

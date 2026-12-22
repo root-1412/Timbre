@@ -1,8 +1,9 @@
 //! WAV import/export for the engine.
 //!
 //! The engine works in 32-bit float internally. WAV files can arrive as
-//! 16/24/32-bit PCM or float; exports are 16-bit PCM with the same headroom
-//! convention as the old app.
+//! 16/24/32-bit PCM or float. Separation stems are exported as 16-bit PCM with
+//! 6 dB of headroom (gain `0.5`), while the clean mix is written as 32-bit
+//! float at unity gain.
 
 use std::fs::File;
 use std::io::BufWriter;

@@ -7,11 +7,73 @@
 use std::path::{Path, PathBuf};
 
 use crate::bandit::BanditModel;
+use crate::bs_roformer::{BsRoformerModel, MUSIC_SAMPLE_RATE, MusicSeparationOptions};
 use crate::error::{Context, EngineError, Result};
 use crate::stft::{Stft, fade_window};
 use crate::wav::{self, Audio};
 
 pub const SAMPLE_RATE: u32 = 48_000;
+
+/// Musical stem file names in BS-RoFormer output order: drums, bass, other, vocals.
+pub const MUSIC_STEM_FILES: [&str; 4] = ["drums.wav", "bass.wav", "other.wav", "vocals.wav"];
+
+#[derive(Debug)]
+pub struct MusicSeparationResult {
+    pub output_dir: PathBuf,
+    pub output_paths: [PathBuf; 4],
+    pub peaks: [f32; 4],
+}
+
+/// Separate 44.1 kHz music into drums, bass, other and vocals WAV files.
+///
+/// This owns model loading, output naming and writing so every shell shares
+/// the same music-separation pipeline.
+///
+/// # Errors
+/// Returns [`EngineError`] when the audio is not 44.1 kHz stereo-capable,
+/// the model cannot be loaded, inference fails, or the output directory or
+/// stems cannot be written.
+pub fn separate_music_file<F>(
+    model_path: &Path,
+    input: &Audio,
+    output_dir: &Path,
+    threads: usize,
+    options: &MusicSeparationOptions,
+    progress: &mut F,
+) -> Result<MusicSeparationResult>
+where
+    F: FnMut(f32, &str),
+{
+    if input.sample_rate() != MUSIC_SAMPLE_RATE {
+        return Err(EngineError::UnsupportedSampleRate {
+            model: "BS-RoFormer",
+            expected_label: "44.1 kHz",
+            expected: MUSIC_SAMPLE_RATE,
+            actual: input.sample_rate(),
+        });
+    }
+    std::fs::create_dir_all(output_dir)
+        .with_context(|| format!("could not create {}", output_dir.display()))?;
+    let output_paths: [PathBuf; 4] =
+        std::array::from_fn(|index| output_dir.join(MUSIC_STEM_FILES[index]));
+    let mut model = BsRoformerModel::load(model_path, threads)?;
+    let peaks = model.separate_to_files(
+        input,
+        options,
+        [
+            output_paths[0].as_path(),
+            output_paths[1].as_path(),
+            output_paths[2].as_path(),
+            output_paths[3].as_path(),
+        ],
+        progress,
+    )?;
+    Ok(MusicSeparationResult {
+        output_dir: output_dir.to_path_buf(),
+        output_paths,
+        peaks,
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct SeparationOptions {
@@ -111,7 +173,7 @@ where
                 let overall = (channel_index as f32 + fraction) / channels as f32;
                 progress(overall, stage);
             },
-            |spec| model.run(spec, stft.model_scale()),
+            |spec| model.predict_masks(spec, stft.model_scale()),
         )?;
         dialogue_channels.push(dialogue);
         music_channels.push(music);
@@ -179,9 +241,7 @@ fn separate_channel(
 ) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
     let n = source.len();
     if n == 0 {
-        return Err(EngineError::InvalidAudio(
-            "audio channel is empty".into(),
-        ));
+        return Err(EngineError::InvalidAudio("audio channel is empty".into()));
     }
 
     let hop = chunk - overlap;
@@ -198,8 +258,15 @@ fn separate_channel(
         let end = (start + chunk).min(n);
         let length = end - start;
         let padded_length = length.max(stft.n_fft());
+        let has_next = start + hop < n;
         let fade_in = if start > 0 { overlap.min(length) } else { 0 };
-        let fade_out = if end < n { overlap.min(length) } else { 0 };
+        // Fade across exactly the samples shared with the next chunk so its
+        // fade-in and this fade-out sum to one.
+        let fade_out = if has_next {
+            overlap.min(length - hop)
+        } else {
+            0
+        };
         let fade = fade_window(length, fade_in, fade_out);
 
         let mut segment = vec![0f32; padded_length];
@@ -208,6 +275,15 @@ fn separate_channel(
         let spec = stft.forward(&segment);
         let masks = run_model(&spec)?;
         let mask_len = spec.bins() * spec.frames() * 2;
+        let expected_masks = 3 * mask_len;
+        if masks.len() != expected_masks {
+            return Err(EngineError::Inference(format!(
+                "Bandit returned {} mask values; expected {expected_masks} for a {}x{} spectrum",
+                masks.len(),
+                spec.bins(),
+                spec.frames()
+            )));
+        }
 
         for stem in 0..3 {
             let offset = stem * mask_len;
@@ -259,6 +335,14 @@ mod tests {
         masks
     }
 
+    fn scaled_masks(spec: &crate::stft::Spectrum, gain: f32) -> Vec<f32> {
+        let mut masks = vec![0f32; 3 * spec.bins() * spec.frames() * 2];
+        for index in (0..masks.len()).step_by(2) {
+            masks[index] = gain;
+        }
+        masks
+    }
+
     #[test]
     fn separate_channel_reconstructs_overlap_added_chunks_and_reports_progress() {
         let stft = Stft::new_unnormalized(64, 16);
@@ -292,11 +376,46 @@ mod tests {
     }
 
     #[test]
+    fn separate_channel_rejects_short_mask_output_without_panicking() {
+        let stft = Stft::new_unnormalized(64, 16);
+        let source = vec![0.0f32; 64];
+        let error = separate_channel(&stft, &source, 64, 16, &mut |_, _| {}, |_| Ok(vec![0.0; 3]))
+            .unwrap_err();
+        assert!(error.to_string().contains("mask values"), "{error}");
+        assert!(matches!(error, EngineError::Inference(_)));
+    }
+
+    #[test]
+    fn separate_channel_fades_out_a_chunk_that_still_overlaps_the_next() {
+        let stft = Stft::new_unnormalized(64, 16);
+        // chunk=16, overlap=4 -> hop=12; length 14 means chunk 0 reaches the
+        // input end while chunk 1 still overlaps its last two samples.
+        let source: Vec<f32> = (0..14)
+            .map(|index| (index as f32 / 14.0 * std::f32::consts::TAU).sin())
+            .collect();
+        let mut chunk = 0usize;
+
+        let (dialogue, _, _) = separate_channel(&stft, &source, 16, 4, &mut |_, _| {}, |spec| {
+            let gain = if chunk == 0 { 1.0 } else { 2.0 };
+            chunk += 1;
+            Ok(scaled_masks(spec, gain))
+        })
+        .unwrap();
+
+        // In the final two samples, chunk 1 has full weight and chunk 0 fades
+        // to zero, so the overlap normalizes to chunk 1's output.
+        assert!((dialogue[12] - source[12]).abs() < 1e-3);
+        assert!((dialogue[13] - 2.0 * source[13]).abs() < 1e-3);
+    }
+
+    #[test]
     fn finish_separation_combines_clean_and_writes_all_stems() {
         let directory = tempfile::tempdir().unwrap();
-        let dialogue = Audio::from_channels(SAMPLE_RATE, vec![vec![0.25; 8], vec![0.5; 8]]).unwrap();
+        let dialogue =
+            Audio::from_channels(SAMPLE_RATE, vec![vec![0.25; 8], vec![0.5; 8]]).unwrap();
         let music = Audio::from_channels(SAMPLE_RATE, vec![vec![0.1; 8], vec![-0.1; 8]]).unwrap();
-        let effects = Audio::from_channels(SAMPLE_RATE, vec![vec![0.75; 8], vec![0.25; 8]]).unwrap();
+        let effects =
+            Audio::from_channels(SAMPLE_RATE, vec![vec![0.75; 8], vec![0.25; 8]]).unwrap();
 
         let result = finish_separation(
             directory.path(),

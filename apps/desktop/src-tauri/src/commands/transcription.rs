@@ -1,12 +1,14 @@
-use std::path::Path;
+use std::sync::Arc;
 
-use tauri::Emitter;
-use timbre_core::cache::new_decoded_audio_temp_path;
-use timbre_core::media::TemporaryAudio;
-use timbre_asr::{CHANNELS as TRANSCRIBE_CHANNELS, SAMPLE_RATE as TRANSCRIBE_SAMPLE_RATE};
+use tauri::{Emitter, State};
+use timbre_asr::{
+    LanguageHint, TranscribeModel, TranscribeOptions, Transcript, CHANNELS as TRANSCRIBE_CHANNELS,
+    SAMPLE_RATE as TRANSCRIBE_SAMPLE_RATE,
+};
 use timbre_core::settings::TimbreSettings;
 
-use crate::paths::app_data_root;
+use crate::media::decode_to_audio;
+use crate::state::AppState;
 
 /// Progress stages reported with the `transcription-progress` event.
 const STAGE_LOADING_MODEL: &str = "Loading model";
@@ -22,6 +24,43 @@ fn emit_transcription_progress(app: &tauri::AppHandle, fraction: f32, stage: &st
     );
 }
 
+fn parse_language_option(language: Option<String>) -> Result<LanguageHint, String> {
+    match language.as_deref() {
+        Some(value) if !value.trim().is_empty() && !value.trim().eq_ignore_ascii_case("auto") => {
+            LanguageHint::parse(value).map_err(|error| error.to_string())
+        }
+        _ => Ok(LanguageHint::Auto),
+    }
+}
+
+fn transcribe_inner(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    model_id: &str,
+    input_path: &str,
+    language: Option<String>,
+) -> Result<Transcript, String> {
+    let (model_path, _entry) = state.installed_model(model_id)?;
+    let settings = TimbreSettings::load().unwrap_or_default();
+    let threads = settings.effective_threads();
+
+    // The backend wants 16 kHz mono PCM, so decode the source once into a
+    // temporary WAV and read it into memory; timbre-asr validates the format.
+    let decoded = decode_to_audio(input_path, TRANSCRIBE_SAMPLE_RATE, TRANSCRIBE_CHANNELS)?;
+    emit_transcription_progress(app, 0.05, STAGE_LOADING_MODEL);
+
+    let language = parse_language_option(language)?;
+    let model = TranscribeModel::load(&model_path, threads).map_err(|error| error.to_string())?;
+
+    emit_transcription_progress(app, 0.15, STAGE_TRANSCRIBING);
+    let options = TranscribeOptions { language };
+    let transcript = model
+        .transcribe(&decoded, &options)
+        .map_err(|error| error.to_string())?;
+    emit_transcription_progress(app, 1.0, STAGE_DONE);
+    Ok(transcript)
+}
+
 /// Transcribe a media file locally and return the timestamped transcript.
 ///
 /// The heavy work runs on a blocking worker so the UI keeps painting: the
@@ -30,64 +69,47 @@ fn emit_transcription_progress(app: &tauri::AppHandle, fraction: f32, stage: &st
 #[tauri::command]
 pub(crate) async fn transcribe_audio(
     app: tauri::AppHandle,
-    model_path: String,
+    state: State<'_, Arc<AppState>>,
+    model_id: String,
     input_path: String,
     language: Option<String>,
-) -> Result<timbre_asr::Transcript, String> {
+) -> Result<Transcript, String> {
+    let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TimbreSettings::load().unwrap_or_default();
-        let threads = settings.effective_threads();
-
-        // The backend wants 16 kHz mono PCM, so decode the source once into
-        // the cache as a single track; timbre-asr validates the format.
-        let temporary = match TemporaryAudio::decode_at(
-            new_decoded_audio_temp_path(&app_data_root()),
-            &input_path,
-            TRANSCRIBE_SAMPLE_RATE,
-            TRANSCRIBE_CHANNELS,
-        ) {
-            Ok(audio) => audio,
-            Err(error) => {
-                emit_transcription_progress(&app, 0.0, STAGE_FAILED);
-                return Err(error.to_string());
-            }
-        };
-        let decoded = match timbre_engine::wav::read_wav(temporary.path()) {
-            Ok(audio) => audio,
-            Err(error) => {
-                drop(temporary);
-                emit_transcription_progress(&app, 0.0, STAGE_FAILED);
-                return Err(error.to_string());
-            }
-        };
-        drop(temporary);
-        emit_transcription_progress(&app, 0.05, STAGE_LOADING_MODEL);
-        let model = match timbre_asr::TranscribeModel::load(Path::new(&model_path), threads) {
-            Ok(model) => model,
-            Err(error) => {
-                emit_transcription_progress(&app, 0.05, STAGE_FAILED);
-                return Err(error.to_string());
-            }
-        };
-
-        emit_transcription_progress(&app, 0.15, STAGE_TRANSCRIBING);
-        let options = timbre_asr::TranscribeOptions {
-            // A blank language means "let the model decide", like `None`.
-            language: language
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty()),
-        };
-        match model.transcribe(&decoded, &options) {
-            Ok(transcript) => {
-                emit_transcription_progress(&app, 1.0, STAGE_DONE);
-                Ok(transcript)
-            }
-            Err(error) => {
-                emit_transcription_progress(&app, 0.15, STAGE_FAILED);
-                Err(error.to_string())
-            }
+        let result = transcribe_inner(&app, &state, &model_id, &input_path, language);
+        if result.is_err() {
+            emit_transcription_progress(&app, 0.0, STAGE_FAILED);
         }
+        result
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn missing_blank_and_auto_languages_mean_auto_detect() {
+        assert!(matches!(
+            parse_language_option(None).unwrap(),
+            LanguageHint::Auto
+        ));
+        assert!(matches!(
+            parse_language_option(Some("  ".to_string())).unwrap(),
+            LanguageHint::Auto
+        ));
+        assert!(matches!(
+            parse_language_option(Some("auto".to_string())).unwrap(),
+            LanguageHint::Auto
+        ));
+    }
+
+    #[test]
+    fn language_codes_are_parsed_and_invalid_values_rejected() {
+        let parsed = parse_language_option(Some("ar".to_string())).unwrap();
+        assert!(matches!(parsed, LanguageHint::Code(_)));
+        assert!(parse_language_option(Some("not-a-language".to_string())).is_err());
+    }
 }

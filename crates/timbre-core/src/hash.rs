@@ -7,6 +7,10 @@ use sha2::{Digest, Sha256};
 
 /// Compute the SHA-256 of a file as lowercase hex without loading it into
 /// memory.
+///
+/// # Errors
+/// Returns the underlying [`std::io::Error`] when the file cannot be opened or
+/// read.
 pub fn sha256_file(path: &Path) -> io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();

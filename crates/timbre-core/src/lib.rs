@@ -1,7 +1,6 @@
 //! Timbre core.
 //!
-//! Platform-independent logic shared by the desktop app, the Android shell and
-//! the `timbre` CLI:
+//! Platform-independent logic used by the desktop app and the `timbre` CLI:
 //!
 //! - [`paths`] owns the Timbre app-data and temp directory layout.
 //! - [`hardware`] probes the device locally so a fitting model can be suggested.
@@ -13,10 +12,17 @@
 //! - [`modelstore`] verifies and stores user-installed model files.
 //! - [`hash`] computes file digests shared by model and update verification.
 //! - [`preflight`] runs cheap checks before a long job to fail fast.
+//! - [`settings`] persists desktop backend settings with typed errors.
 //! - [`update`] reads signed update manifests and verifies artifacts.
 //!
-//! Nothing in this crate accesses the network unless explicitly asked to fetch
-//! an update manifest or catalog.
+//! The Android app is native Kotlin and does not link this crate; it shares the
+//! bundled catalog JSON (`assets/catalog/models.json`) and mirrors the catalog
+//! and recommendation contracts in Kotlin. The audio engine is intentionally
+//! independent of this crate.
+//!
+//! The catalog is compiled into the crate. The only network access is the
+//! update-manifest fetch and artifact download in [`update`] when a caller
+//! explicitly asks for them.
 
 pub mod cache;
 pub mod catalog;

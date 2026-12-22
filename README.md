@@ -23,14 +23,22 @@ core, audio engine, and release helper crates plus the CLI. The core already:
 - reads and verifies Ed25519-signed update manifests and artifacts against the
   public key pinned at build time.
 
-**Milestone 2 — desktop shell.** `apps/desktop` is a Tauri v2 window that shows
-the device, the recommended model per task, the install-page button, the
-file/folder import flow and the installed-model list.
+**Milestone 2 — desktop shell.** `apps/desktop` is a Tauri v2 window with
+Home, Studio, Mixer, Editor, Transcribe, Projects, Models and Settings views:
+device and recommendation dashboard; model download links, local file/folder
+import and installed-model list; dialogue/music/effects separation and 4-stem
+music separation; stem mixing with gain/pan/offsets; trim/fade/gain editing;
+CrispASR transcription with TXT/SRT/VTT export; local project shelf; persisted
+backend settings; and signed in-app updates. The desktop crate is excluded
+from the root workspace and has its own lockfile.
 
-The workspace also contains the audio engine (`timbre-engine`), the standalone
-CrispASR transcription wrapper (`timbre-asr`), and the release helper
-(`timbre-release`). The old Kotlin app is **not** a runtime dependency; it is
-only a source of feature contracts and proven audio math.
+**Milestone 3 — engines.** The workspace contains the audio engine
+(`timbre-engine`) running Bandit v2 and BS-RoFormer through ONNX Runtime, the
+standalone CrispASR transcription wrapper (`timbre-asr`), and the release
+helper (`timbre-release`). DeepFilterNet and SAM Audio runtimes are still
+pending; their catalog entries and contracts ship with the core. The old
+Kotlin app is **not** a runtime dependency; it is only a source of feature
+contracts and proven audio math.
 
 ## Requirements
 

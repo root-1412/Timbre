@@ -13,7 +13,8 @@ test("opening Models requests the dashboard where the app listens for it", async
   documentTarget.querySelectorAll = () => [];
   globalThis.document = documentTarget;
 
-  const { setTab } = await import(`../src/app/router.js?dashboard-event-test=${Date.now()}`);
+  const { resetRouterState, setTab } = await import("../src/app/router.js");
+  resetRouterState();
   let requests = 0;
   windowTarget.addEventListener("timbre:dashboard-needed", () => {
     requests += 1;

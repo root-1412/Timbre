@@ -7,11 +7,63 @@
 //! (`apps/desktop/src/app/transcript.js`), which owns the single implementation
 //! of TXT/SRT/VTT rendering.
 
-use std::path::Path;
+use std::fmt;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Result, anyhow};
-use serde::Serialize;
+use serde::ser::Serializer;
+use serde::{Deserialize, Serialize};
+use timbre_engine::error::EngineError;
 use timbre_engine::wav::Audio;
+
+/// Error type returned by all fallible `timbre-asr` operations.
+#[derive(Debug, thiserror::Error)]
+pub enum AsrError {
+    /// The audio does not use the backend's required sample rate.
+    #[error("transcription requires {expected} Hz audio, got {actual} Hz")]
+    UnsupportedSampleRate { expected: u32, actual: u32 },
+    /// The audio has no channels to transcribe.
+    #[error("audio has no channels to transcribe")]
+    EmptyAudio,
+    /// Audio processing needed before transcription failed.
+    #[error(transparent)]
+    Audio(#[from] EngineError),
+    /// The model path cannot be passed to the native backend.
+    #[error("model path is not valid UTF-8: {}", .path.display())]
+    InvalidModelPath { path: PathBuf },
+    /// The backend could not open the model file.
+    #[error("could not open the transcription model {}: {source}", .path.display())]
+    ModelLoad {
+        path: PathBuf,
+        #[source]
+        source: BackendError,
+    },
+    /// The backend failed while transcribing.
+    #[error("transcription failed: {source}")]
+    Transcription {
+        #[source]
+        source: BackendError,
+    },
+    /// A requested language is not a valid ISO 639-1 code.
+    #[error("invalid language code {value:?}: expected an ISO 639-1 code like \"ar\" or \"en\"")]
+    InvalidLanguage { value: String },
+}
+
+/// An error message reported by the CrispASR backend.
+///
+/// The native wrapper only exposes backend failures as strings; this newtype
+/// preserves that message as the [`AsrError`] source instead of flattening it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct BackendError(String);
+
+impl BackendError {
+    fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// Result alias used by the ASR crate.
+pub type Result<T> = std::result::Result<T, AsrError>;
 
 /// Backend name CrispASR uses for the Cohere Transcribe GGUF models.
 const BACKEND: &str = "cohere_v2";
@@ -34,14 +86,157 @@ const CUE_MAX_WORDS: usize = 12;
 /// Punctuation that ends a cue once the cue holds at least two words.
 const CUE_BREAK_PUNCTUATION: [char; 6] = ['.', '?', '!', '؟', '،', ','];
 
-/// Options for a single transcription run.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TranscribeOptions {
-    /// Requested language as an ISO 639-1 code (`"ar"` for Arabic).
+/// A validated ISO 639-1 language code, normalized to lowercase.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct LanguageCode(String);
+
+impl LanguageCode {
+    /// Parse an ISO 639-1 code (two ASCII letters) and normalize it.
     ///
-    /// `None` or `"auto"` lets the model decide, which is the default mode of
-    /// the app.
-    pub language: Option<String>,
+    /// # Errors
+    /// Returns [`AsrError::InvalidLanguage`] when `value` is not a two-letter
+    /// ASCII code.
+    pub fn parse(value: &str) -> Result<Self> {
+        let trimmed = value.trim();
+        if trimmed.len() == 2 && trimmed.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+            Ok(Self(trimmed.to_ascii_lowercase()))
+        } else {
+            Err(AsrError::InvalidLanguage {
+                value: value.to_string(),
+            })
+        }
+    }
+
+    /// The normalized lowercase language code.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for LanguageCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl std::str::FromStr for LanguageCode {
+    type Err = AsrError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::parse(value)
+    }
+}
+
+/// Requested language for a transcription run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum LanguageHint {
+    /// Let the model detect the spoken language.
+    #[default]
+    Auto,
+    /// Force a specific language.
+    Code(LanguageCode),
+}
+
+impl LanguageHint {
+    /// Parse a language selection from a user-facing value.
+    ///
+    /// Blank values and `"auto"` (case-insensitive) select [`LanguageHint::Auto`];
+    /// any other value must be an ISO 639-1 code.
+    ///
+    /// # Errors
+    /// Returns [`AsrError::InvalidLanguage`] for a non-empty value that is not
+    /// `"auto"` or a valid ISO 639-1 code.
+    pub fn parse(value: &str) -> Result<Self> {
+        let trimmed = value.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
+            return Ok(Self::Auto);
+        }
+        LanguageCode::parse(trimmed).map(Self::Code)
+    }
+
+    fn backend_code(&self) -> Option<&str> {
+        match self {
+            Self::Auto => None,
+            Self::Code(code) => Some(code.as_str()),
+        }
+    }
+}
+
+impl std::str::FromStr for LanguageHint {
+    type Err = AsrError;
+
+    fn from_str(value: &str) -> Result<Self> {
+        Self::parse(value)
+    }
+}
+
+/// Language attached to a finished [`Transcript`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TranscriptLanguage {
+    /// No usable language was reported and none was requested.
+    Auto,
+    /// The backend's detector reported this language.
+    Detected(LanguageCode),
+    /// The backend reported no usable detection, so the requested language is kept.
+    Requested(LanguageCode),
+}
+
+impl TranscriptLanguage {
+    /// The language code string exposed to clients (`"auto"` for the fallback).
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Auto => "auto",
+            Self::Detected(code) | Self::Requested(code) => code.as_str(),
+        }
+    }
+}
+
+impl fmt::Display for TranscriptLanguage {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+impl Serialize for TranscriptLanguage {
+    fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for TranscriptLanguage {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        match LanguageHint::parse(&value) {
+            Ok(LanguageHint::Auto) => Ok(Self::Auto),
+            Ok(LanguageHint::Code(code)) => Ok(Self::Requested(code)),
+            Err(_) => Ok(Self::Auto),
+        }
+    }
+}
+
+/// Options for a single transcription run.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TranscribeOptions {
+    /// Requested language, defaulting to automatic detection.
+    pub language: LanguageHint,
+}
+
+impl TranscribeOptions {
+    /// Options that let the model detect the spoken language.
+    pub fn auto() -> Self {
+        Self::default()
+    }
+
+    /// Options that request a specific language hint.
+    pub fn with_language(language: LanguageHint) -> Self {
+        Self { language }
+    }
 }
 
 /// One timestamped chunk of recognised speech.
@@ -61,8 +256,9 @@ pub struct Transcript {
     /// Language of the transcript.
     ///
     /// The language the model detected, or the requested one when the backend
-    /// does not report a detection.
-    pub language: String,
+    /// does not report a detection. Serializes to the ISO 639-1 code or
+    /// `"auto"` for the automatic fallback.
+    pub language: TranscriptLanguage,
     /// The segments, in the order the backend produced them.
     pub segments: Vec<TranscriptSegment>,
     /// All segment text, joined with newlines.
@@ -79,6 +275,10 @@ impl TranscribeModel {
     /// Load a Cohere GGUF model from disk.
     ///
     /// `threads` is the worker thread count of the underlying session.
+    ///
+    /// # Errors
+    /// Returns [`AsrError::InvalidModelPath`] when the path is not valid UTF-8
+    /// or [`AsrError::ModelLoad`] when the backend cannot open the model.
     pub fn load(path: &Path, threads: usize) -> Result<Self> {
         let threads = clamp_thread_count(threads);
         Ok(Self {
@@ -96,6 +296,12 @@ impl TranscribeModel {
     ///
     /// The audio must be 16 kHz float PCM. Multi-channel input is mixed down to
     /// mono inside this boundary.
+    ///
+    /// # Errors
+    /// Returns [`AsrError::UnsupportedSampleRate`] or [`AsrError::EmptyAudio`]
+    /// when the audio format is not supported, [`AsrError::Audio`] when
+    /// downmixing fails, and [`AsrError::Transcription`] when the backend
+    /// fails.
     pub fn transcribe(&self, audio: &Audio, options: &TranscribeOptions) -> Result<Transcript> {
         validate_audio_format(audio)?;
         let mono;
@@ -106,18 +312,13 @@ impl TranscribeModel {
             &mono.channels()[0]
         };
 
-        let requested = options
-            .language
-            .as_deref()
-            .map(str::trim)
-            .filter(|language| !language.is_empty());
-        // "auto" means "let the model decide", which is a missing hint, not a language.
-        let hint = requested.filter(|language| !language.eq_ignore_ascii_case("auto"));
-
+        let hint = options.language.backend_code();
         let segments = self
             .session
             .transcribe_with_language(pcm, hint)
-            .map_err(|error| anyhow!("transcription failed: {error}"))?;
+            .map_err(|message| AsrError::Transcription {
+                source: BackendError::new(message),
+            })?;
 
         let segments = segments_from_backend(&segments);
         let text = segments
@@ -130,10 +331,12 @@ impl TranscribeModel {
         // Arabic, so fall back to the requested language rather than showing
         // "unknown" in the UI.
         let detected = self.session.detected_language();
-        let language = if !detected.trim().is_empty() && !detected.eq_ignore_ascii_case("unknown") {
-            detected
-        } else {
-            requested.unwrap_or("auto").to_string()
+        let language = match LanguageCode::parse(&detected) {
+            Ok(code) => TranscriptLanguage::Detected(code),
+            Err(_) => match &options.language {
+                LanguageHint::Code(code) => TranscriptLanguage::Requested(code.clone()),
+                LanguageHint::Auto => TranscriptLanguage::Auto,
+            },
         };
 
         Ok(Transcript {
@@ -146,13 +349,13 @@ impl TranscribeModel {
 
 fn validate_audio_format(audio: &Audio) -> Result<()> {
     if audio.sample_rate() != SAMPLE_RATE {
-        return Err(anyhow!(
-            "transcription requires {SAMPLE_RATE} Hz audio, got {} Hz",
-            audio.sample_rate()
-        ));
+        return Err(AsrError::UnsupportedSampleRate {
+            expected: SAMPLE_RATE,
+            actual: audio.sample_rate(),
+        });
     }
     if audio.channels().is_empty() {
-        return Err(anyhow!("audio has no channels to transcribe"));
+        return Err(AsrError::EmptyAudio);
     }
     Ok(())
 }
@@ -162,15 +365,15 @@ fn clamp_thread_count(threads: usize) -> usize {
 }
 
 fn open_session(path: &Path, threads: usize) -> Result<crispasr::Session> {
-    let model_path = path
-        .to_str()
-        .ok_or_else(|| anyhow!("model path is not valid UTF-8: {}", path.display()))?;
+    let model_path = path.to_str().ok_or_else(|| AsrError::InvalidModelPath {
+        path: path.to_path_buf(),
+    })?;
     let threads = threads as i32;
-    crispasr::Session::open_with_backend(model_path, BACKEND, threads).map_err(|error| {
-        anyhow!(
-            "could not open the transcription model {}: {error}",
-            path.display()
-        )
+    crispasr::Session::open_with_backend(model_path, BACKEND, threads).map_err(|message| {
+        AsrError::ModelLoad {
+            path: path.to_path_buf(),
+            source: BackendError::new(message),
+        }
     })
 }
 
@@ -305,11 +508,56 @@ mod tests {
     fn transcribe_boundary_requires_the_backend_sample_rate() {
         let wrong = Audio::from_channels(48_000, vec![vec![0.0; 10]]).unwrap();
         let error = validate_audio_format(&wrong).unwrap_err();
+        assert!(matches!(
+            &error,
+            AsrError::UnsupportedSampleRate {
+                expected,
+                actual
+            } if *expected == SAMPLE_RATE && *actual == 48_000
+        ));
         assert!(error.to_string().contains("16000"), "{error}");
         assert!(error.to_string().contains("48000"), "{error}");
 
         let valid = Audio::from_channels(SAMPLE_RATE, vec![vec![0.0; 10]]).unwrap();
         assert!(validate_audio_format(&valid).is_ok());
+    }
+
+    #[test]
+    fn language_hints_parse_once_and_reject_invalid_codes() {
+        assert_eq!(LanguageHint::parse("").unwrap(), LanguageHint::Auto);
+        assert_eq!(LanguageHint::parse(" auto ").unwrap(), LanguageHint::Auto);
+        assert_eq!(
+            LanguageHint::parse(" AR ").unwrap(),
+            LanguageHint::Code(LanguageCode::parse("ar").unwrap())
+        );
+        assert_eq!(
+            LanguageHint::parse("ar").unwrap().backend_code(),
+            Some("ar")
+        );
+        assert_eq!(LanguageHint::Auto.backend_code(), None);
+        assert!(matches!(
+            LanguageHint::parse("english"),
+            Err(AsrError::InvalidLanguage { .. })
+        ));
+        assert!(matches!(
+            LanguageCode::parse("a1"),
+            Err(AsrError::InvalidLanguage { .. })
+        ));
+    }
+
+    #[test]
+    fn transcript_language_uses_codes_without_backend_sentinels() {
+        let arabic = LanguageCode::parse("ar").unwrap();
+        assert_eq!(TranscriptLanguage::Detected(arabic.clone()).as_str(), "ar");
+        assert_eq!(TranscriptLanguage::Requested(arabic).as_str(), "ar");
+        assert_eq!(TranscriptLanguage::Auto.as_str(), "auto");
+        assert_eq!(TranscriptLanguage::Auto.to_string(), "auto");
+    }
+
+    #[test]
+    fn asr_error_is_a_typed_send_sync_error() {
+        fn assert_error<T: std::error::Error + Send + Sync + 'static>() {}
+        assert_error::<AsrError>();
     }
 
     #[test]

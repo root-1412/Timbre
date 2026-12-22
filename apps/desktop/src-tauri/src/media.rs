@@ -1,35 +1,21 @@
-use std::process::Command;
+use timbre_core::cache::new_decoded_audio_temp_path;
+use timbre_core::media::TemporaryAudio;
+use timbre_core::paths::app_data_root_or_temp;
+use timbre_engine::wav::{read_wav, Audio};
 
-pub(crate) fn command_available(name: &str) -> bool {
-    Command::new(name)
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
-}
-
-pub(crate) fn probe_duration(input: &str) -> Option<f64> {
-    let ffprobe = std::env::var("TIMBRE_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string());
-    let output = Command::new(ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "default=noprint_wrappers=1:nokey=1",
-        ])
-        .arg(input)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<f64>()
-        .ok()
-        .filter(|duration| *duration > 0.0)
+/// Decode a media file through FFmpeg into one temporary WAV, read it into the
+/// engine audio buffer, then remove the temporary file on drop.
+pub(crate) fn decode_to_audio(
+    input_path: &str,
+    sample_rate: u32,
+    channels: u32,
+) -> Result<Audio, String> {
+    let temporary = TemporaryAudio::decode_at(
+        new_decoded_audio_temp_path(&app_data_root_or_temp()),
+        input_path,
+        sample_rate,
+        channels,
+    )
+    .map_err(|error| error.to_string())?;
+    read_wav(temporary.path()).map_err(|error| error.to_string())
 }

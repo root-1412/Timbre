@@ -33,10 +33,19 @@ pub fn new_decoded_audio_temp_path(data_root: &Path) -> PathBuf {
     decoded_audio_dir(data_root).join(format!("{}.tmp.wav", decoded_audio_stem()))
 }
 
-/// Decode `input` into a new cached WAV, finalizing and pruning atomically.
+/// Decode `input` into a new cached WAV, finalizing atomically and then pruning
+/// older cached files.
 ///
 /// The caller receives the final cache path; partial decodes are removed on
-/// failure and older cached files are pruned to `max_files`.
+/// failure. Decode helpers take the destination root before the input path.
+/// Older cached files are pruned to `max_files` on a best-effort basis: a
+/// cleanup failure is intentionally ignored because the newly decoded file is
+/// still usable, and prune errors are available to callers that need them
+/// through [`prune_audio_cache`].
+///
+/// # Errors
+/// Returns [`MediaError`] when FFmpeg cannot decode `input`, the cache
+/// directory cannot be created, or the decoded file cannot be persisted.
 pub fn decode_audio_to_cache(
     data_root: &Path,
     input: &str,
@@ -52,6 +61,8 @@ pub fn decode_audio_to_cache(
         channels,
     )?;
     temporary.persist(&output)?;
+    // Cache pruning is best-effort cleanup: the new file is already usable, so
+    // a prune failure must not turn a successful decode into an error.
     let _ = prune_audio_cache(&decoded_audio_dir(data_root), Some(&output), max_files);
     Ok(output)
 }
@@ -65,6 +76,11 @@ fn is_decoded_audio(name: &str) -> bool {
 /// Temporary decode files (`decoded-*.tmp.wav`) and unrelated files are
 /// ignored. `keep` is never deleted, even when it pushes the cache above the
 /// limit. A missing directory counts as an empty cache.
+///
+/// # Errors
+/// Returns the underlying [`std::io::Error`] when `directory` cannot be read,
+/// an entry's metadata cannot be queried, or a decoded cache file cannot be
+/// removed.
 pub fn prune_audio_cache(
     directory: &Path,
     keep: Option<&Path>,

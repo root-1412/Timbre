@@ -6,27 +6,117 @@ use crate::error::{EngineError, Result};
 use crate::wav::Audio;
 
 /// Trim region, fades and gain for [`render_edit`].
+///
+/// Missing JSON fields use the same defaults as [`EditOptions::default`]. The
+/// default `trim_end` means "end of the track": it is represented in Rust by
+/// [`f64::INFINITY`], omitted during serialization, and a missing or `null`
+/// `trim_end` deserializes back to that default.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct EditOptions {
     /// Trim start in seconds, clamped to the track length.
+    #[serde(default)]
     pub trim_start: f64,
     /// Trim end in seconds, clamped to the track length. Defaults to the end
     /// of the track.
+    #[serde(
+        default = "default_trim_end",
+        deserialize_with = "deserialize_trim_end",
+        skip_serializing_if = "is_default_trim_end"
+    )]
     pub trim_end: f64,
     /// Fade-in length in seconds, clamped to the trimmed region.
+    #[serde(default)]
     pub fade_in: f64,
     /// Fade-out length in seconds, clamped to the trimmed region.
+    #[serde(default)]
     pub fade_out: f64,
     /// Linear gain applied to the trimmed region, in decibels.
+    #[serde(default)]
     pub gain_db: f32,
+}
+
+fn default_trim_end() -> f64 {
+    f64::INFINITY
+}
+
+fn is_default_trim_end(value: &f64) -> bool {
+    !value.is_finite()
+}
+
+fn deserialize_trim_end<'de, D>(deserializer: D) -> std::result::Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct TrimEndVisitor;
+
+    fn finite<E: serde::de::Error>(value: f64) -> std::result::Result<f64, E> {
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(E::custom(format!(
+                "trim_end must be a finite number or null, got {value}"
+            )))
+        }
+    }
+
+    impl<'de> serde::de::Visitor<'de> for TrimEndVisitor {
+        type Value = f64;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a finite number or null for the end of the track")
+        }
+
+        fn visit_none<E>(self) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(default_trim_end())
+        }
+
+        fn visit_unit<E>(self) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(default_trim_end())
+        }
+
+        fn visit_some<D2>(self, deserializer: D2) -> std::result::Result<Self::Value, D2::Error>
+        where
+            D2: serde::Deserializer<'de>,
+        {
+            finite(f64::deserialize(deserializer)?)
+        }
+
+        fn visit_f64<E>(self, value: f64) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            finite(value)
+        }
+
+        fn visit_i64<E>(self, value: i64) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(value as f64)
+        }
+
+        fn visit_u64<E>(self, value: u64) -> std::result::Result<Self::Value, E>
+        where
+            E: serde::de::Error,
+        {
+            Ok(value as f64)
+        }
+    }
+
+    deserializer.deserialize_option(TrimEndVisitor)
 }
 
 impl Default for EditOptions {
     fn default() -> Self {
         Self {
             trim_start: 0.0,
-            trim_end: f64::INFINITY,
+            trim_end: default_trim_end(),
             fade_in: 0.0,
             fade_out: 0.0,
             gain_db: 0.0,
@@ -163,5 +253,34 @@ mod tests {
         let audio = all_ones(48_000, 480);
         let edited = render_edit(&audio, &EditOptions::default()).unwrap();
         assert_eq!(edited, audio);
+    }
+
+    #[test]
+    fn serde_defaults_missing_fields_and_treats_null_trim_end_as_track_end() {
+        use serde::de::value::{Error as ValueError, MapDeserializer};
+
+        let empty = std::iter::empty::<(&str, ())>();
+        let defaults =
+            EditOptions::deserialize(MapDeserializer::<_, ValueError>::new(empty)).unwrap();
+        assert_eq!(defaults, EditOptions::default());
+        assert!(defaults.trim_end.is_infinite());
+
+        let null_end = std::iter::once(("trim_end", ()));
+        let options =
+            EditOptions::deserialize(MapDeserializer::<_, ValueError>::new(null_end)).unwrap();
+        assert_eq!(options, EditOptions::default());
+
+        let finite_end = std::iter::once(("trim_end", 0.5f64));
+        let options =
+            EditOptions::deserialize(MapDeserializer::<_, ValueError>::new(finite_end)).unwrap();
+        assert_eq!(options.trim_end, 0.5);
+        assert_eq!(options.trim_start, 0.0);
+        assert_eq!(options.gain_db, 0.0);
+    }
+
+    #[test]
+    fn serde_skips_the_non_finite_default_trim_end() {
+        assert!(is_default_trim_end(&default_trim_end()));
+        assert!(!is_default_trim_end(&1.0));
     }
 }

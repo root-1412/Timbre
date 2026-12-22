@@ -40,7 +40,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
     };
   }
 
-  function update() {
+  function notify() {
     onChange(snapshot());
   }
 
@@ -52,13 +52,13 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         pending = result;
         downloadedPath = null;
         phase = "available";
-        update();
+        notify();
         if (manual) toast(`Timbre ${result.latest} is available.`, "info");
       } else if (result.update_available) {
         pending = result;
         downloadedPath = null;
         phase = "unavailable";
-        update();
+        notify();
         if (manual) {
           toast(
             `Timbre ${result.latest} is available, but there is no build for this platform.`,
@@ -69,7 +69,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         pending = null;
         downloadedPath = null;
         phase = "idle";
-        update();
+        notify();
         if (manual) toast(`Timbre ${result.current} is up to date.`, "success");
       }
     } catch (error) {
@@ -90,7 +90,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
 
     if (phase === "available") {
       phase = "downloading";
-      update();
+      notify();
       try {
         const result = await invoke("download_update", {
           version: pending.latest,
@@ -98,11 +98,11 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         });
         downloadedPath = result?.path ?? null;
         phase = "ready";
-        update();
+        notify();
         toast("Update downloaded. Click again to restart and install.", "info");
       } catch (error) {
         phase = "available";
-        update();
+        notify();
         toast(String(error), "error");
       }
       return;
@@ -114,7 +114,7 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
     }
 
     phase = "installing";
-    update();
+    notify();
     try {
       const outcome = await invoke("install_update", {
         version: pending.latest,
@@ -126,11 +126,11 @@ export function createUpdater({ invoke, toast, getState = () => ({}), onChange =
         await invoke("restart_app");
       } else {
         phase = "idle";
-        update();
+        notify();
       }
     } catch (error) {
       phase = "ready";
-      update();
+      notify();
       toast(String(error), "error");
     }
   }

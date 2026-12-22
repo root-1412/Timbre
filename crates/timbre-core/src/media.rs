@@ -1,7 +1,7 @@
 //! Media helpers that shell out to external tools.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MediaError {
@@ -30,6 +30,17 @@ pub enum MediaError {
         #[source]
         source: std::io::Error,
     },
+    #[error("could not run ffprobe ({ffprobe}) on `{input}`: {source}")]
+    ProbeSpawn {
+        ffprobe: String,
+        input: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("ffprobe could not read duration from `{input}`: {detail}")]
+    ProbeFailed { input: String, detail: String },
+    #[error("ffprobe returned an invalid duration `{output}` for `{input}`")]
+    ProbeParse { input: String, output: String },
 }
 
 /// The FFmpeg executable configured through `TIMBRE_FFMPEG`, or `ffmpeg`.
@@ -37,27 +48,92 @@ pub fn ffmpeg_executable() -> String {
     std::env::var("TIMBRE_FFMPEG").unwrap_or_else(|_| "ffmpeg".to_string())
 }
 
+/// The FFprobe executable configured through `TIMBRE_FFPROBE`, or `ffprobe`.
+pub fn ffprobe_executable() -> String {
+    std::env::var("TIMBRE_FFPROBE").unwrap_or_else(|_| "ffprobe".to_string())
+}
+
+/// Whether an executable can be started and answers `-version`.
+pub fn command_available(executable: &str) -> bool {
+    Command::new(executable)
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Read a media file's duration in seconds with FFprobe.
+///
+/// # Errors
+/// Returns [`MediaError::ProbeSpawn`], [`MediaError::ProbeFailed`], or
+/// [`MediaError::ProbeParse`] when FFprobe cannot be started, exits
+/// unsuccessfully, or returns a non-positive or non-numeric duration.
+pub fn probe_duration(input: &str) -> Result<f64, MediaError> {
+    let ffprobe = ffprobe_executable();
+    let output = Command::new(&ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+        ])
+        .arg(input)
+        .output()
+        .map_err(|source| MediaError::ProbeSpawn {
+            ffprobe: ffprobe.clone(),
+            input: input.to_string(),
+            source,
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        return Err(MediaError::ProbeFailed {
+            input: input.to_string(),
+            detail: if detail.is_empty() {
+                "no ffprobe error output".to_string()
+            } else {
+                detail.to_string()
+            },
+        });
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let trimmed = text.trim();
+    trimmed
+        .parse::<f64>()
+        .ok()
+        .filter(|duration| *duration > 0.0)
+        .ok_or_else(|| MediaError::ProbeParse {
+            input: input.to_string(),
+            output: trimmed.to_string(),
+        })
+}
+
 /// Decode a media file into a float PCM WAV.
 ///
 /// `channels` is the channel count ffmpeg mixes down to, so callers that only
 /// need one track can ask for mono instead of paying for a stereo buffer.
+/// Decode helpers take the destination before the input path.
 ///
 /// # Errors
 /// Returns [`MediaError`] when the output folder cannot be created, FFmpeg
 /// cannot be started, or FFmpeg exits unsuccessfully.
 pub fn decode_to_wav(
-    input: &str,
     output: &Path,
+    input: &str,
     sample_rate: u32,
     channels: u32,
 ) -> Result<(), MediaError> {
-    decode_to_wav_with(&ffmpeg_executable(), input, output, sample_rate, channels)
+    decode_to_wav_with(&ffmpeg_executable(), output, input, sample_rate, channels)
 }
 
 fn decode_to_wav_with(
     ffmpeg: &str,
-    input: &str,
     output: &Path,
+    input: &str,
     sample_rate: u32,
     channels: u32,
 ) -> Result<(), MediaError> {
@@ -113,6 +189,8 @@ pub struct TemporaryAudio {
 impl TemporaryAudio {
     /// Decode `input` to `path`, removing partial output on any failure.
     ///
+    /// Decode helpers take the destination before the input path.
+    ///
     /// # Errors
     /// Returns [`MediaError`] when FFmpeg fails or the directory cannot be
     /// created.
@@ -133,12 +211,14 @@ impl TemporaryAudio {
         channels: u32,
     ) -> Result<Self, MediaError> {
         let audio = Self { path };
-        decode_to_wav_with(ffmpeg, input, &audio.path, sample_rate, channels)?;
+        decode_to_wav_with(ffmpeg, &audio.path, input, sample_rate, channels)?;
         Ok(audio)
     }
 
     /// Decode `input` to `directory/file_name`, removing partial output on any
     /// failure.
+    ///
+    /// Decode helpers take the destination before the input path.
     ///
     /// # Errors
     /// Returns [`MediaError`] when FFmpeg fails or the directory cannot be
@@ -157,10 +237,15 @@ impl TemporaryAudio {
         &self.path
     }
 
-    /// Atomically move the decoded file to `destination`.
+    /// Move the decoded file to `destination`, using atomic replacement where
+    /// the platform supports renaming over an existing file.
+    ///
+    /// On platforms where the direct rename is unsupported, the existing
+    /// destination is removed before retrying the rename, so a failure of that
+    /// second rename can leave the previous destination deleted.
     ///
     /// # Errors
-    /// Returns [`MediaError::Finalize`] when the rename fails; the temporary
+    /// Returns [`MediaError::Finalize`] when the move fails; the temporary
     /// file is still removed on drop.
     pub fn persist(self, destination: &Path) -> Result<(), MediaError> {
         crate::atomic::replace_file(&self.path, destination).map_err(|source| {
@@ -202,7 +287,9 @@ mod tests {
         let blocker = directory.path().join("blocker");
         std::fs::write(&blocker, b"not a directory").unwrap();
         let destination = blocker.join("final.wav");
-        let temporary = TemporaryAudio { path: source.clone() };
+        let temporary = TemporaryAudio {
+            path: source.clone(),
+        };
 
         let error = temporary.persist(&destination).unwrap_err();
 

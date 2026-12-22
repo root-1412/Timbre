@@ -56,16 +56,20 @@ impl FromStr for PlatformKey {
         if trimmed.eq_ignore_ascii_case("any") {
             return Ok(Self::any());
         }
-        let valid = trimmed
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'));
+        let valid = trimmed.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.')
+        });
         if !valid {
             return Err(PlatformKeyError::Invalid(value.to_string()));
         }
         let Some((os, arch)) = trimmed.split_once('-') else {
             return Err(PlatformKeyError::Invalid(value.to_string()));
         };
-        Ok(Self(format!("{}-{}", normalize_os(os), normalize_arch(arch))))
+        Ok(Self(format!(
+            "{}-{}",
+            normalize_os(os),
+            normalize_arch(arch)
+        )))
     }
 }
 

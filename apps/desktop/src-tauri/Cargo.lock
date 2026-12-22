@@ -4008,9 +4008,9 @@ dependencies = [
 name = "timbre-asr"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "crispasr",
  "serde",
+ "thiserror 2.0.21",
  "timbre-engine",
 ]
 
@@ -4035,7 +4035,6 @@ dependencies = [
 name = "timbre-desktop"
 version = "0.1.1"
 dependencies = [
- "dirs",
  "open",
  "serde",
  "serde_json",

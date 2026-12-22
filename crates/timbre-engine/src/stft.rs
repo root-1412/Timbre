@@ -198,7 +198,9 @@ impl Stft {
     /// exactly `length` samples.
     ///
     /// # Panics
-    /// Panics if `mask.len()` is smaller than `spec.bins * spec.frames * 2`.
+    /// Panics if `mask.len()` is smaller than `spec.bins * spec.frames * 2`,
+    /// or if `length` is smaller than `(spec.frames - 1) * hop`, the span
+    /// required to place every spectrum frame in the output buffer.
     pub fn inverse(&self, spec: &Spectrum, mask: &[f32], length: usize) -> Vec<f32> {
         assert!(
             mask.len() >= spec.bins * spec.frames * 2,
@@ -234,7 +236,9 @@ impl Stft {
     ///
     /// # Panics
     /// Panics if either `re.len()` or `im.len()` is smaller than
-    /// `spec.bins * spec.frames`.
+    /// `spec.bins * spec.frames`, or if `length` is smaller than
+    /// `(spec.frames - 1) * hop`, the span required to place every spectrum
+    /// frame in the output buffer.
     pub fn inverse_from_spectrum(
         &self,
         spec: &Spectrum,
@@ -267,6 +271,13 @@ impl Stft {
         mut fill_frame: impl FnMut(&mut [Complex32], usize),
     ) -> Vec<f32> {
         let n = self.n_fft;
+        let min_length = spec.frames.saturating_sub(1) * self.hop;
+        assert!(
+            length >= min_length,
+            "length must be at least {min_length} samples for {} frames at hop {} (got {length})",
+            spec.frames,
+            self.hop
+        );
         let pad = n / 2;
         let mut out = vec![0f32; length + n];
         let mut weight = vec![0f32; length + n];
@@ -370,6 +381,23 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0f32, f32::max);
         assert!(max_error < 1e-4, "max reconstruction error {max_error}");
+    }
+
+    #[test]
+    #[should_panic(expected = "length must be at least")]
+    fn inverse_rejects_length_shorter_than_the_spectrum_span() {
+        let stft = Stft::new_unnormalized(2048, 441);
+        let spec = stft.forward(&vec![0f32; 2048]);
+        let mask = vec![0f32; spec.bins * spec.frames * 2];
+        let _ = stft.inverse(&spec, &mask, 100);
+    }
+
+    #[test]
+    #[should_panic(expected = "length must be at least")]
+    fn inverse_from_spectrum_rejects_length_shorter_than_the_spectrum_span() {
+        let stft = Stft::new_unnormalized(2048, 441);
+        let spec = stft.forward(&vec![0f32; 2048]);
+        let _ = stft.inverse_from_spectrum(&spec, &spec.re, &spec.im, 100);
     }
 
     #[test]

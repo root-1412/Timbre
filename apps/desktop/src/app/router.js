@@ -18,6 +18,13 @@ const viewHistory = [];
 let activeView = null;
 let renderToken = 0;
 
+export function resetRouterState() {
+  viewCache.clear();
+  viewHistory.length = 0;
+  activeView = null;
+  renderToken = 0;
+}
+
 function loadView(tab) {
   const key = VIEWS[tab] ? tab : "home";
   if (!viewCache.has(key)) {

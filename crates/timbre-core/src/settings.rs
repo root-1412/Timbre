@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// Failure modes when reading persisted settings.
+/// Failure modes when reading or writing persisted settings.
 #[derive(Debug, thiserror::Error)]
 pub enum SettingsError {
     #[error("settings file {} does not exist", .path.display())]
@@ -19,6 +19,18 @@ pub enum SettingsError {
         path: PathBuf,
         #[source]
         source: serde_json::Error,
+    },
+    #[error("could not serialize settings {}: {source}", .path.display())]
+    Serialize {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("could not write settings {}: {source}", .path.display())]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
     },
 }
 
@@ -60,7 +72,12 @@ impl TimbreSettings {
         Self::load_from(&Self::default_path())
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Save settings to the default path.
+    ///
+    /// # Errors
+    /// Returns [`SettingsError::Serialize`] when settings cannot be encoded,
+    /// and [`SettingsError::Write`] when the file cannot be written.
+    pub fn save(&self) -> Result<(), SettingsError> {
         self.save_to(&Self::default_path())
     }
 
@@ -91,10 +108,21 @@ impl TimbreSettings {
         })
     }
 
-    pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
-        let json = serde_json::to_string_pretty(self)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-        crate::atomic::write_file_atomic(path, json)
+    /// Save settings to `path`.
+    ///
+    /// # Errors
+    /// Returns [`SettingsError::Serialize`] when settings cannot be encoded,
+    /// and [`SettingsError::Write`] when the file cannot be written.
+    pub fn save_to(&self, path: &Path) -> Result<(), SettingsError> {
+        let json =
+            serde_json::to_string_pretty(self).map_err(|source| SettingsError::Serialize {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        crate::atomic::write_file_atomic(path, json).map_err(|source| SettingsError::Write {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 
     /// Resolve the stored thread count. `0` means automatic (4 threads).
@@ -156,6 +184,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let error = TimbreSettings::load_from(dir.path()).unwrap_err();
         assert!(matches!(error, SettingsError::Read { .. }), "{error}");
+    }
+
+    #[test]
+    fn write_failure_reports_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let blocker = dir.path().join("not-a-directory");
+        fs::write(&blocker, b"file").unwrap();
+        let path = blocker.join("settings.json");
+
+        let error = TimbreSettings::default().save_to(&path).unwrap_err();
+
+        assert!(matches!(error, SettingsError::Write { .. }), "{error}");
+        assert!(
+            error.to_string().contains("not-a-directory"),
+            "error should name the path: {error}"
+        );
     }
 
     #[test]

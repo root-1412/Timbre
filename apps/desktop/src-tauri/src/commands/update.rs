@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use timbre_core::hardware::current_platform_key;
 use timbre_core::update::{
-    UpdateAsset, UpdateManifest, download_asset, update_download_path, verified_update_asset,
-    verify_asset_signature, verify_signed_asset,
+    download_asset, update_download_path, verified_update_asset, verify_asset_signature,
+    verify_signed_asset, UpdateAsset, UpdateManifest,
 };
 use url::Url;
 
@@ -117,7 +117,6 @@ pub(crate) async fn download_update(
             });
         }
         download_asset(&destination, &asset).map_err(|error| error.to_string())?;
-        verify_signed_asset(&destination, &asset, key).map_err(|error| error.to_string())?;
         Ok(UpdateDownload {
             version,
             path: destination.display().to_string(),

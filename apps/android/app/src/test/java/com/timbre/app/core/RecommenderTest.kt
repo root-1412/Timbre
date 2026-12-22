@@ -109,6 +109,19 @@ class RecommenderTest {
     }
 
     @Test
+    fun reportsUnverifiedX86CpuFeaturesWithoutClaimingTheyAreMissing() {
+        val catalog = ModelCatalog(
+            models = listOf(model("model", cpuFeatures = listOf("avx2"))),
+        )
+
+        val result = Recommender.forTask(catalog, hardware(), "clean-media").single()
+
+        val warning = result.warnings.single { it.contains("avx2") }
+        assertTrue(warning.contains("could not be verified"))
+        assertFalse(warning.contains("lacks"))
+    }
+
+    @Test
     fun rejectsModelsForOtherPlatforms() {
         val catalog = ModelCatalog(
             models = listOf(model("windows-only", platforms = listOf("windows-x86_64"))),

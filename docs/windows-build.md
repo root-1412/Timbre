@@ -67,8 +67,9 @@ DLLs into the installer and removes them on uninstall. `bundleVCRuntime`
 includes the base Visual C++ runtime DLLs, not OpenMP.
 
 The app itself does not download models. Use the Models page to import or
-install the models you want. Transcription runs through CrispASR; ONNX Runtime
-is not part of this desktop build.
+install the models you want. Transcription runs through CrispASR; clean-media
+and music-stem separation run through the ONNX Runtime-based Rust engine
+(Bandit v2 and BS-RoFormer), whose runtime DLLs are staged beside the app.
 
 ## Updates
 

@@ -4,18 +4,21 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
-use timbre_core::cache::{decode_audio_to_cache, new_decoded_audio_temp_path};
+use timbre_core::cache::decode_audio_to_cache;
 use timbre_core::catalog::Task;
+use timbre_core::media::{command_available, ffmpeg_executable, probe_duration, TemporaryAudio};
+use timbre_core::paths::app_data_root_or_temp;
 use timbre_core::settings::TimbreSettings;
-use timbre_core::media::{TemporaryAudio, ffmpeg_executable};
-use timbre_engine::bs_roformer::{BsRoformerModel, MUSIC_SAMPLE_RATE, MusicSeparationOptions};
-use timbre_engine::edit::{EditOptions, render_edit};
+use timbre_engine::bs_roformer::{MusicSeparationOptions, MUSIC_SAMPLE_RATE};
+use timbre_engine::edit::{render_edit as engine_render_edit, EditOptions};
 use timbre_engine::mix::MixInput;
-use timbre_engine::pipeline::{SAMPLE_RATE as SEPARATION_SAMPLE_RATE, SeparationOptions, separate_file};
+use timbre_engine::pipeline::{
+    separate_file, separate_music_file, SeparationOptions, SAMPLE_RATE as SEPARATION_SAMPLE_RATE,
+};
 use timbre_engine::wav::{read_wav, write_pcm16};
 
-use crate::media::{command_available, probe_duration};
-use crate::paths::{app_data_root, new_separation_run_dir};
+use crate::media::decode_to_audio;
+use crate::paths::{new_separation_run_dir, validate_output_file_path};
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -25,23 +28,16 @@ pub(crate) struct PreflightReport {
 }
 
 #[derive(Serialize)]
-pub(crate) struct SeparationOutcome {
-    output_dir: String,
-    files: Vec<String>,
-    peak_clean: f32,
-}
-
-#[derive(Serialize)]
-pub(crate) struct MusicStemFile {
+pub(crate) struct SeparationFile {
     label: String,
     path: String,
     peak: f32,
 }
 
 #[derive(Serialize)]
-pub(crate) struct MusicSeparationOutcome {
+pub(crate) struct SeparationOutcome {
     output_dir: String,
-    files: Vec<MusicStemFile>,
+    files: Vec<SeparationFile>,
     peak: f32,
 }
 
@@ -92,17 +88,13 @@ fn emit_progress_throttled(
 pub(crate) async fn preflight_separation(
     state: State<'_, Arc<AppState>>,
     model_id: String,
-    model_path: String,
     input_path: String,
 ) -> Result<PreflightReport, String> {
     use timbre_core::preflight::{self, PreflightInput, PreflightIssue, Severity};
 
     let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
-        let catalog = state.catalog()?;
-        let entry = catalog
-            .find(&model_id)
-            .ok_or_else(|| format!("unknown model `{model_id}`"))?;
+        let (model_path, entry) = state.installed_model(&model_id)?;
         let mut issues = Vec::new();
 
         let input_exists = Path::new(&input_path).is_file();
@@ -112,7 +104,7 @@ pub(crate) async fn preflight_separation(
                 message: "The selected input file no longer exists.".to_string(),
             });
         }
-        if !Path::new(&model_path).is_file() {
+        if !model_path.is_file() {
             issues.push(PreflightIssue {
                 severity: Severity::Error,
                 message:
@@ -129,7 +121,7 @@ pub(crate) async fn preflight_separation(
             });
         }
 
-        let duration = probe_duration(&input_path);
+        let duration = probe_duration(&input_path).ok();
         if duration.is_none() && input_exists {
             issues.push(preflight::unknown_duration_warning());
         }
@@ -147,7 +139,10 @@ pub(crate) async fn preflight_separation(
         } else {
             (
                 preflight::separation_workspace_mb(duration_secs),
-                entry.requirements.min_ram_mb,
+                entry
+                    .requirements
+                    .min_ram_mb
+                    .max(preflight::clean_separation_ram_mb(duration_secs)),
             )
         };
         issues.extend(preflight::check(PreflightInput {
@@ -170,12 +165,14 @@ pub(crate) async fn preflight_separation(
 pub(crate) async fn run_separation(
     app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
-    model_path: String,
+    model_id: String,
     input_path: String,
 ) -> Result<SeparationOutcome, String> {
-    let approved = state.approved_output_dirs();
+    let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
+        let (model_path, _entry) = state.installed_model(&model_id)?;
         let settings = TimbreSettings::load().unwrap_or_default();
+        let approved = state.approved_output_dirs();
         let output_dir = create_run_output_dir(&app, "separations", &settings, &approved)?;
 
         let temporary = TemporaryAudio::decode_in(
@@ -193,7 +190,7 @@ pub(crate) async fn run_separation(
             ..SeparationOptions::default()
         };
         let result = separate_file(
-            Path::new(&model_path),
+            &model_path,
             temporary.path(),
             &output_dir,
             &options,
@@ -210,16 +207,29 @@ pub(crate) async fn run_separation(
         drop(temporary);
         let result = result.map_err(|error| error.to_string())?;
 
-        let files = result
-            .output_paths()
-            .iter()
-            .map(|path| path.display().to_string())
+        let labels = ["Dialogue", "Music", "Effects", "Clean"];
+        let peaks = [
+            timbre_engine::wav::peak(&result.dialogue),
+            timbre_engine::wav::peak(&result.music),
+            timbre_engine::wav::peak(&result.effects),
+            timbre_engine::wav::peak(&result.clean),
+        ];
+        let files: Vec<SeparationFile> = labels
+            .into_iter()
+            .zip(result.output_paths())
+            .zip(peaks)
+            .map(|((label, path), peak)| SeparationFile {
+                label: label.to_string(),
+                path: path.display().to_string(),
+                peak,
+            })
             .collect();
+        let peak = files.iter().map(|file| file.peak).fold(0f32, f32::max);
 
         Ok(SeparationOutcome {
             output_dir: result.output_dir.display().to_string(),
             files,
-            peak_clean: timbre_engine::wav::peak(&result.clean),
+            peak,
         })
     })
     .await
@@ -230,71 +240,58 @@ pub(crate) async fn run_separation(
 pub(crate) async fn run_music_separation(
     app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
-    model_path: String,
+    model_id: String,
     input_path: String,
-) -> Result<MusicSeparationOutcome, String> {
-    let approved = state.approved_output_dirs();
+) -> Result<SeparationOutcome, String> {
+    let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
+        let (model_path, _entry) = state.installed_model(&model_id)?;
         let settings = TimbreSettings::load().unwrap_or_default();
         let threads = settings.effective_threads();
+        let approved = state.approved_output_dirs();
         let output_dir = create_run_output_dir(&app, "music-separations", &settings, &approved)?;
 
-        let temporary = TemporaryAudio::decode_at(
-            new_decoded_audio_temp_path(&app_data_root()),
-            &input_path,
-            MUSIC_SAMPLE_RATE,
-            2,
+        let input = decode_to_audio(&input_path, MUSIC_SAMPLE_RATE, 2)?;
+        let options = MusicSeparationOptions::default();
+        let mut last_percent = -1i32;
+        let result = separate_music_file(
+            &model_path,
+            &input,
+            &output_dir,
+            threads,
+            &options,
+            &mut |fraction, stage| {
+                emit_progress_throttled(
+                    &app,
+                    "music-separation-progress",
+                    &mut last_percent,
+                    fraction,
+                    stage,
+                );
+            },
         )
         .map_err(|error| error.to_string())?;
-        let input = read_wav(temporary.path()).map_err(|error| error.to_string())?;
-        drop(temporary);
 
-        let mut model = BsRoformerModel::load(Path::new(&model_path), threads)
-            .map_err(|error| error.to_string())?;
-        let options = MusicSeparationOptions::default();
-        let output_paths = [
-            output_dir.join("drums.wav"),
-            output_dir.join("bass.wav"),
-            output_dir.join("other.wav"),
-            output_dir.join("vocals.wav"),
-        ];
-        let mut last_percent = -1i32;
-        let peaks = model
-            .separate_to_files(
-                &input,
-                &options,
-                [
-                    output_paths[0].as_path(),
-                    output_paths[1].as_path(),
-                    output_paths[2].as_path(),
-                    output_paths[3].as_path(),
-                ],
-                &mut |fraction, stage| {
-                    emit_progress_throttled(
-                        &app,
-                        "music-separation-progress",
-                        &mut last_percent,
-                        fraction,
-                        stage,
-                    );
-                },
-            )
-            .map_err(|error| error.to_string())?;
-
+        let timbre_engine::pipeline::MusicSeparationResult {
+            output_dir: result_dir,
+            output_paths,
+            peaks,
+        } = result;
         let labels = ["Drums", "Bass", "Other", "Vocals"];
-        let mut files = Vec::with_capacity(4);
-        for (index, (label, path)) in labels.into_iter().zip(output_paths.iter()).enumerate() {
-            files.push(MusicStemFile {
+        let files: Vec<SeparationFile> = labels
+            .into_iter()
+            .zip(output_paths)
+            .zip(peaks)
+            .map(|((label, path), peak)| SeparationFile {
                 label: label.to_string(),
                 path: path.display().to_string(),
-                peak: peaks[index],
-            });
-        }
-
+                peak,
+            })
+            .collect();
         let peak = files.iter().map(|file| file.peak).fold(0f32, f32::max);
 
-        Ok(MusicSeparationOutcome {
-            output_dir: output_dir.display().to_string(),
+        Ok(SeparationOutcome {
+            output_dir: result_dir.display().to_string(),
             files,
             peak,
         })
@@ -307,7 +304,7 @@ pub(crate) async fn run_music_separation(
 pub(crate) async fn decode_to_cached_wav(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let output = decode_audio_to_cache(
-            &app_data_root(),
+            &app_data_root_or_temp(),
             &path,
             SEPARATION_SAMPLE_RATE,
             2,
@@ -320,57 +317,97 @@ pub(crate) async fn decode_to_cached_wav(path: String) -> Result<String, String>
     .map_err(|error| error.to_string())?
 }
 
+fn render_mix_sync(
+    stems: Vec<MixStem>,
+    master_gain_db: f32,
+    output_path: &str,
+    approved_dirs: &HashSet<PathBuf>,
+    approved_files: &HashSet<PathBuf>,
+) -> Result<String, String> {
+    let target = validate_output_file_path(output_path, approved_dirs, approved_files)?;
+    let mut inputs = Vec::new();
+    for stem in stems {
+        if stem.mute {
+            continue;
+        }
+        let audio = read_wav(Path::new(&stem.path)).map_err(|error| error.to_string())?;
+        inputs.push(MixInput {
+            audio,
+            gain_db: stem.gain_db,
+            pan: stem.pan,
+            offset_ms: stem.offset_ms,
+        });
+    }
+
+    if inputs.is_empty() {
+        return Err("add at least one audible stem".to_string());
+    }
+
+    let mixed =
+        timbre_engine::mix::render_mix(&inputs, master_gain_db).map_err(|e| e.to_string())?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    write_pcm16(&target, &mixed, 1.0).map_err(|error| error.to_string())?;
+    Ok(target.display().to_string())
+}
+
 #[tauri::command]
 pub(crate) async fn render_mix(
+    state: State<'_, Arc<AppState>>,
     stems: Vec<MixStem>,
     master_gain_db: f32,
     output_path: String,
 ) -> Result<String, String> {
+    let approved_dirs = state.approved_output_dirs();
+    let approved_files = state.approved_output_files();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut inputs = Vec::new();
-        for stem in stems {
-            if stem.mute {
-                continue;
-            }
-            let audio = read_wav(Path::new(&stem.path)).map_err(|error| error.to_string())?;
-            inputs.push(MixInput {
-                audio,
-                gain_db: stem.gain_db,
-                pan: stem.pan,
-                offset_ms: stem.offset_ms,
-            });
-        }
-
-        if inputs.is_empty() {
-            return Err("add at least one audible stem".to_string());
-        }
-
-        let mixed =
-            timbre_engine::mix::render_mix(&inputs, master_gain_db).map_err(|e| e.to_string())?;
-        if let Some(parent) = Path::new(&output_path).parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        write_pcm16(Path::new(&output_path), &mixed, 1.0).map_err(|error| error.to_string())?;
-        Ok(output_path)
+        render_mix_sync(
+            stems,
+            master_gain_db,
+            &output_path,
+            &approved_dirs,
+            &approved_files,
+        )
     })
     .await
     .map_err(|error| error.to_string())?
 }
 
+fn render_edit_sync(
+    source_path: &str,
+    output_path: &str,
+    options: &EditOptions,
+    approved_dirs: &HashSet<PathBuf>,
+    approved_files: &HashSet<PathBuf>,
+) -> Result<String, String> {
+    let target = validate_output_file_path(output_path, approved_dirs, approved_files)?;
+    let audio = read_wav(Path::new(source_path)).map_err(|error| error.to_string())?;
+    let edited = engine_render_edit(&audio, options).map_err(|error| error.to_string())?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    write_pcm16(&target, &edited, 1.0).map_err(|error| error.to_string())?;
+    Ok(target.display().to_string())
+}
+
 #[tauri::command]
-pub(crate) async fn render_editor(
+pub(crate) async fn render_edit(
+    state: State<'_, Arc<AppState>>,
     source_path: String,
     output_path: String,
     options: EditOptions,
 ) -> Result<String, String> {
+    let approved_dirs = state.approved_output_dirs();
+    let approved_files = state.approved_output_files();
     tauri::async_runtime::spawn_blocking(move || {
-        let audio = read_wav(Path::new(&source_path)).map_err(|error| error.to_string())?;
-        let edited = render_edit(&audio, &options).map_err(|error| error.to_string())?;
-        if let Some(parent) = Path::new(&output_path).parent() {
-            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        write_pcm16(Path::new(&output_path), &edited, 1.0).map_err(|error| error.to_string())?;
-        Ok(output_path)
+        render_edit_sync(
+            &source_path,
+            &output_path,
+            &options,
+            &approved_dirs,
+            &approved_files,
+        )
     })
     .await
     .map_err(|error| error.to_string())?
@@ -387,14 +424,20 @@ mod tests {
         write_pcm16(path, &audio, 1.0).unwrap();
     }
 
+    fn approved_dir(dir: &Path) -> HashSet<PathBuf> {
+        HashSet::from([std::fs::canonicalize(dir).unwrap()])
+    }
+
     #[test]
     fn render_mix_writes_output_and_rejects_no_audible_stems() {
         let directory = scratch_dir("render-mix");
         let source = directory.join("stem.wav");
         write_source(&source);
         let output = directory.join("mix.wav");
+        let approved = approved_dir(&directory);
+        let no_files = HashSet::new();
 
-        let rendered = tauri::async_runtime::block_on(render_mix(
+        let rendered = render_mix_sync(
             vec![
                 MixStem {
                     path: source.display().to_string(),
@@ -412,8 +455,10 @@ mod tests {
                 },
             ],
             0.0,
-            output.display().to_string(),
-        ))
+            &output.display().to_string(),
+            &approved,
+            &no_files,
+        )
         .unwrap();
 
         assert_eq!(rendered, output.display().to_string());
@@ -421,22 +466,42 @@ mod tests {
         assert_eq!(mixed.sample_rate(), 48_000);
         assert_eq!(mixed.frame_count(), 480);
 
-        let error = tauri::async_runtime::block_on(render_mix(
+        let error = render_mix_sync(
             Vec::new(),
             0.0,
-            directory.join("empty.wav").display().to_string(),
-        ))
+            &directory.join("empty.wav").display().to_string(),
+            &approved,
+            &no_files,
+        )
         .unwrap_err();
         assert!(error.contains("at least one audible stem"), "{error}");
+
+        let rejected = render_mix_sync(
+            vec![MixStem {
+                path: source.display().to_string(),
+                gain_db: 0.0,
+                pan: 0.0,
+                mute: false,
+                offset_ms: 0.0,
+            }],
+            0.0,
+            &directory.join("unapproved.wav").display().to_string(),
+            &HashSet::new(),
+            &no_files,
+        )
+        .unwrap_err();
+        assert!(rejected.contains("refusing to write"), "{rejected}");
         let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
-    fn render_editor_trims_source_and_surfaces_missing_input() {
+    fn render_edit_trims_source_and_surfaces_missing_input() {
         let directory = scratch_dir("render-editor");
         let source = directory.join("source.wav");
         write_source(&source);
         let output = directory.join("edited.wav");
+        let approved = approved_dir(&directory);
+        let no_files = HashSet::new();
         let options = EditOptions {
             trim_start: 0.0,
             trim_end: 0.005,
@@ -445,11 +510,13 @@ mod tests {
             gain_db: 0.0,
         };
 
-        let rendered = tauri::async_runtime::block_on(render_editor(
-            source.display().to_string(),
-            output.display().to_string(),
-            options,
-        ))
+        let rendered = render_edit_sync(
+            &source.display().to_string(),
+            &output.display().to_string(),
+            &options,
+            &approved,
+            &no_files,
+        )
         .unwrap();
 
         assert_eq!(rendered, output.display().to_string());
@@ -457,11 +524,13 @@ mod tests {
         assert_eq!(edited.sample_rate(), 48_000);
         assert_eq!(edited.frame_count(), 240);
 
-        let error = tauri::async_runtime::block_on(render_editor(
-            directory.join("missing.wav").display().to_string(),
-            directory.join("missing-out.wav").display().to_string(),
-            options,
-        ))
+        let error = render_edit_sync(
+            &directory.join("missing.wav").display().to_string(),
+            &directory.join("missing-out.wav").display().to_string(),
+            &options,
+            &approved,
+            &no_files,
+        )
         .unwrap_err();
         assert!(!error.is_empty());
         let _ = std::fs::remove_dir_all(&directory);

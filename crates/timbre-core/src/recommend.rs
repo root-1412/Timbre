@@ -106,7 +106,7 @@ fn evaluate_model(model: &ModelEntry, hardware: &HardwareProfile) -> Recommendat
     let mut warnings = Vec::new();
     let requirements = &model.requirements;
 
-    if !model.supports_platform(hardware) {
+    if !model.supports_platform(&hardware.platform_key()) {
         reasons.push(format!(
             "not available for {}{}",
             hardware.platform_key(),

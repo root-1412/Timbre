@@ -20,9 +20,11 @@ globalThis.localStorage = {
 };
 
 const { state } = await import("../src/app/state.js");
-const { setTab, goBack, renderCurrentView, unmountView } = await import("../src/app/router.js");
+const { setTab, goBack, renderCurrentView, unmountView, resetRouterState } =
+  await import("../src/app/router.js");
 
 test("router setTab and goBack update the active view in order", async () => {
+  resetRouterState();
   setTab("home", { updateUrl: false, remember: false });
   await renderCurrentView();
   assert.equal(state.tab, "home");

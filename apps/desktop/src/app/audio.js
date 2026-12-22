@@ -102,6 +102,15 @@ export function mixDurationSeconds(stems) {
   return longest;
 }
 
+export function mixLoopRegion(stems, loopStartMs = 0, loopEndMs = 0) {
+  const totalMs = Math.max(0, mixDurationSeconds(stems) * 1000);
+  if (totalMs <= 0) return { start: 0, end: 0, totalMs: 0 };
+  const maxStart = Math.max(0, totalMs - 1);
+  const start = clamp(loopStartMs, 0, maxStart);
+  const end = loopEndMs > start ? clamp(loopEndMs, 0, totalMs) : totalMs;
+  return { start, end: Math.max(end, Math.min(totalMs, start + 1)), totalMs };
+}
+
 export function trimRegion(startMs, endMs, durationMs) {
   const duration = Math.max(0, Number(durationMs) || 0);
   let start = clamp(startMs, 0, duration);

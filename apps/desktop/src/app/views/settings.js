@@ -2,7 +2,17 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { button, h, toast } from "../dom.js";
 import { applyAppearance } from "../state.js";
-import { ACCENTS, STORAGE, THEMES, isHexColor, writeSetting } from "../themes.js";
+import {
+  ACCENTS,
+  DENSITY_OPTIONS,
+  FONT_SCALE_OPTIONS,
+  isHexColor,
+  MOTION_OPTIONS,
+  RADIUS_OPTIONS,
+  STORAGE,
+  THEMES,
+  writeSetting,
+} from "../themes.js";
 
 const THREADS = [
   { value: "0", label: "Auto" },
@@ -12,26 +22,6 @@ const THREADS = [
   { value: "8", label: "8 threads" },
 ];
 
-const DENSITIES = [
-  { value: "compact", label: "Compact" },
-  { value: "comfortable", label: "Comfortable" },
-];
-
-const RADII = [
-  { value: "soft", label: "Soft" },
-  { value: "round", label: "Round" },
-];
-
-const MOTIONS = [
-  { value: "full", label: "Full" },
-  { value: "reduced", label: "Reduced" },
-];
-
-const FONT_SCALES = [
-  { value: "90", label: "90%" },
-  { value: "100", label: "100%" },
-  { value: "110", label: "110%" },
-];
 
 let activeState = null;
 let refs = null;
@@ -50,7 +40,7 @@ function settingsSignature(settings) {
 }
 
 function optionList(options) {
-  return options.map((option) => h("option", { value: option.value }, option.label));
+  return options.map((option) => h("option", { value: option.id }, option.label));
 }
 
 function field(labelText, control, note) {
@@ -73,10 +63,10 @@ function build() {
     value: isHexColor(activeState.accent) ? activeState.accent : "#6ee7b7",
   });
 
-  const density = h("select", { class: "studio-select" }, ...optionList(DENSITIES));
-  const radius = h("select", { class: "studio-select" }, ...optionList(RADII));
-  const motion = h("select", { class: "studio-select" }, ...optionList(MOTIONS));
-  const fontScale = h("select", { class: "studio-select" }, ...optionList(FONT_SCALES));
+  const density = h("select", { class: "studio-select" }, ...optionList(DENSITY_OPTIONS));
+  const radius = h("select", { class: "studio-select" }, ...optionList(RADIUS_OPTIONS));
+  const motion = h("select", { class: "studio-select" }, ...optionList(MOTION_OPTIONS));
+  const fontScale = h("select", { class: "studio-select" }, ...optionList(FONT_SCALE_OPTIONS));
 
   const threads = h(
     "select",

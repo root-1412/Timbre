@@ -16,7 +16,7 @@ use std::process::Command;
 #[allow(dead_code)]
 mod runtime_stage;
 
-use runtime_stage::RUNTIME_LIBRARIES;
+use runtime_stage::{read_elf_dynamic, ElfDynamic, RUNTIME_LIBRARIES};
 
 fn main() {
     if let Err(error) = run() {
@@ -126,7 +126,7 @@ fn verify_deb(deb: &Path, temp: &mut TempDir) -> Result<(), String> {
         &resource_dir,
         &[resource_dir.join("gstreamer-1.0/libgsttauriasset.so")],
     )?;
-    verify_runtime_libs(&resource_dir, &resource_dir)?;
+    verify_runtime_libs(&resource_dir)?;
     verify_deb_runpath(&binary)?;
     Ok(())
 }
@@ -175,8 +175,8 @@ fn verify_appimage(appimage: &Path, temp: &mut TempDir) -> Result<(), String> {
     // linuxdeploy copies the NEEDED libraries into usr/lib as well; the app
     // may resolve either copy, so every present copy must be self-contained.
     let system_lib_dir = root.join("usr/lib");
-    verify_runtime_libs(&resource_dir, &resource_dir)?;
-    verify_runtime_libs(&system_lib_dir, &system_lib_dir)?;
+    verify_runtime_libs(&resource_dir)?;
+    verify_runtime_libs(&system_lib_dir)?;
     Ok(())
 }
 
@@ -215,14 +215,14 @@ fn verify_binary(binary: &Path, resource_dir: &Path, plugins: &[PathBuf]) -> Res
     Ok(())
 }
 
-fn verify_runtime_libs(lib_dir: &Path, expected_dir: &Path) -> Result<(), String> {
+fn verify_runtime_libs(lib_dir: &Path) -> Result<(), String> {
     for &(_, name) in RUNTIME_LIBRARIES {
         let path = lib_dir.join(name);
         if !path.is_file() {
             return Err(format!(
                 "missing runtime library {} (expected in {})",
                 path.display(),
-                expected_dir.display()
+                lib_dir.display()
             ));
         }
         let info = elf_dynamic(&path)?;
@@ -264,131 +264,10 @@ fn run_command(command: &mut Command) -> Result<(), String> {
     Ok(())
 }
 
-struct ElfDynamic {
-    needed: Vec<String>,
-    runpath: Option<String>,
-}
-
 fn elf_dynamic(path: &Path) -> Result<ElfDynamic, String> {
-    let bytes = fs::read(path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
-    if bytes.len() < 64 || &bytes[0..4] != b"\x7fELF" {
-        return Err(format!("{} is not an ELF file", path.display()));
-    }
-    if bytes[4] != 2 || bytes[5] != 1 {
-        return Err(format!(
-            "{} is not a little-endian ELF64 file",
-            path.display()
-        ));
-    }
-
-    let u16_at = |offset: usize| -> Result<u16, String> {
-        let raw = bytes
-            .get(offset..offset + 2)
-            .ok_or_else(|| format!("truncated ELF header in {}", path.display()))?;
-        Ok(u16::from_le_bytes([raw[0], raw[1]]))
-    };
-    let u32_at = |offset: usize| -> Result<u32, String> {
-        let raw = bytes
-            .get(offset..offset + 4)
-            .ok_or_else(|| format!("truncated ELF data in {}", path.display()))?;
-        Ok(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
-    };
-    let u64_at = |offset: usize| -> Result<u64, String> {
-        let raw = bytes
-            .get(offset..offset + 8)
-            .ok_or_else(|| format!("truncated ELF data in {}", path.display()))?;
-        Ok(u64::from_le_bytes([
-            raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
-        ]))
-    };
-
-    let section_offset = u64_at(0x28)? as usize;
-    let section_size = u16_at(0x3A)? as usize;
-    let section_count = u16_at(0x3C)? as usize;
-    if section_size < 64 {
-        return Err(format!("invalid ELF section header in {}", path.display()));
-    }
-
-    let mut dynamic = None;
-    let mut sections = Vec::new();
-    for index in 0..section_count {
-        let base = section_offset + index * section_size;
-        if base + 64 > bytes.len() {
-            break;
-        }
-        let section = Section {
-            kind: u32_at(base + 4)?,
-            address: u64_at(base + 16)?,
-            offset: u64_at(base + 24)? as usize,
-            size: u64_at(base + 32)? as usize,
-        };
-        if section.kind == 6 {
-            dynamic = Some((section.offset, section.size));
-        }
-        sections.push(section);
-    }
-    let (dynamic_offset, dynamic_size) =
-        dynamic.ok_or_else(|| format!("{} has no dynamic section", path.display()))?;
-
-    let mut string_table_addr = None;
-    let mut needed_offsets = Vec::new();
-    let mut runpath_offset = None;
-    let end = (dynamic_offset + dynamic_size).min(bytes.len());
-    let mut position = dynamic_offset;
-    while position + 16 <= end {
-        let tag = u64_at(position)?;
-        let value = u64_at(position + 8)?;
-        match tag {
-            0 => break,
-            1 => needed_offsets.push(value as usize),
-            5 => string_table_addr = Some(value),
-            15 | 29 => runpath_offset = Some(value as usize),
-            _ => {}
-        }
-        position += 16;
-    }
-
-    let string_table_addr =
-        string_table_addr.ok_or_else(|| format!("{} has no dynamic string table", path.display()))?;
-    let string_table = sections
-        .iter()
-        .find(|section| {
-            section.address <= string_table_addr
-                && string_table_addr < section.address.saturating_add(section.size as u64)
-        })
-        .map(|section| section.offset + (string_table_addr - section.address) as usize)
-        .ok_or_else(|| format!("could not locate dynamic string table in {}", path.display()))?;
-
-    let read_string = |offset: usize| -> Result<String, String> {
-        let start = string_table
-            .checked_add(offset)
-            .ok_or_else(|| format!("invalid dynamic string offset in {}", path.display()))?;
-        let tail = bytes
-            .get(start..)
-            .ok_or_else(|| format!("dynamic string offset out of range in {}", path.display()))?;
-        let end = tail
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or_else(|| format!("unterminated dynamic string in {}", path.display()))?;
-        Ok(String::from_utf8_lossy(&tail[..end]).into_owned())
-    };
-
-    let mut needed = Vec::new();
-    for offset in needed_offsets {
-        needed.push(read_string(offset)?);
-    }
-    let runpath = match runpath_offset {
-        Some(offset) => Some(read_string(offset)?),
-        None => None,
-    };
-    Ok(ElfDynamic { needed, runpath })
-}
-
-struct Section {
-    kind: u32,
-    address: u64,
-    offset: usize,
-    size: usize,
+    let bytes =
+        fs::read(path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    read_elf_dynamic(&bytes).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 struct TempDir {
@@ -398,8 +277,11 @@ struct TempDir {
 
 impl TempDir {
     fn new() -> Result<Self, String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "timbre-verify-linux-bundle-{}",
+            "timbre-verify-linux-bundle-{}-{id}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&path);
@@ -418,5 +300,251 @@ impl TempDir {
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn put_u16(bytes: &mut [u8], offset: usize, value: u16) {
+        bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u32(bytes: &mut [u8], offset: usize, value: u32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u64(bytes: &mut [u8], offset: usize, value: u64) {
+        bytes[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    /// Build a minimal ELF64 with a dynamic section, optional `DT_NEEDED`
+    /// names, and an optional `DT_RUNPATH`.
+    fn synthetic_elf_with(
+        needed: &[&str],
+        runpath: Option<&str>,
+        include_dynamic_section: bool,
+    ) -> Vec<u8> {
+        let mut strings = vec![0u8];
+        let mut needed_offsets = Vec::new();
+        for name in needed {
+            needed_offsets.push(strings.len());
+            strings.extend_from_slice(name.as_bytes());
+            strings.push(0);
+        }
+        let runpath_offset = runpath.map(|path| {
+            let offset = strings.len();
+            strings.extend_from_slice(path.as_bytes());
+            strings.push(0);
+            offset
+        });
+        let dynamic_entries =
+            1 + needed.len() + if runpath.is_some() { 1 } else { 0 } + 1;
+        let section_offset = 64usize;
+        let section_size = 64usize;
+        let section_count = 3usize;
+        let dynamic_offset = section_offset + section_size * section_count;
+        let dynamic_size = dynamic_entries * 16;
+        let string_table_offset = dynamic_offset + dynamic_size;
+        let mut bytes = vec![0u8; string_table_offset + strings.len()];
+
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        put_u64(&mut bytes, 0x28, section_offset as u64);
+        put_u16(&mut bytes, 0x3A, section_size as u16);
+        put_u16(&mut bytes, 0x3C, section_count as u16);
+
+        // Section header 1: SHT_DYNAMIC at 128.
+        if include_dynamic_section {
+            put_u32(&mut bytes, 128 + 4, 6);
+            put_u64(&mut bytes, 128 + 24, dynamic_offset as u64);
+            put_u64(&mut bytes, 128 + 32, dynamic_size as u64);
+        }
+        // Section header 2: SHT_STRTAB at 192, mapped at address 0x1000.
+        put_u32(&mut bytes, 192 + 4, 3);
+        put_u64(&mut bytes, 192 + 16, 0x1000);
+        put_u64(&mut bytes, 192 + 24, string_table_offset as u64);
+        put_u64(&mut bytes, 192 + 32, strings.len() as u64);
+
+        let mut position = dynamic_offset;
+        put_u64(&mut bytes, position, 5);
+        put_u64(&mut bytes, position + 8, 0x1000);
+        position += 16;
+        for offset in needed_offsets {
+            put_u64(&mut bytes, position, 1);
+            put_u64(&mut bytes, position + 8, offset as u64);
+            position += 16;
+        }
+        if let Some(offset) = runpath_offset {
+            put_u64(&mut bytes, position, 15);
+            put_u64(&mut bytes, position + 8, offset as u64);
+            position += 16;
+        }
+        put_u64(&mut bytes, position, 0);
+        put_u64(&mut bytes, position + 8, 0);
+
+        bytes[string_table_offset..].copy_from_slice(&strings);
+        bytes
+    }
+
+    fn synthetic_elf(needed: &[&str], runpath: Option<&str>) -> Vec<u8> {
+        synthetic_elf_with(needed, runpath, true)
+    }
+
+    fn write_elf(path: &Path, needed: &[&str], runpath: Option<&str>) {
+        fs::write(path, synthetic_elf(needed, runpath)).unwrap();
+    }
+
+    #[test]
+    fn elf_dynamic_reads_needed_libraries_and_runpath() {
+        let mut temp = TempDir::new().unwrap();
+        let elf = temp.child("valid").unwrap().join("libtest.so");
+        fs::write(
+            &elf,
+            synthetic_elf(&["libggml.so.1", "libcrispasr.so.1"], Some("$ORIGIN")),
+        )
+        .unwrap();
+
+        let info = elf_dynamic(&elf).unwrap();
+        assert_eq!(info.needed, vec!["libggml.so.1", "libcrispasr.so.1"]);
+        assert_eq!(info.runpath.as_deref(), Some("$ORIGIN"));
+    }
+
+    #[test]
+    fn elf_dynamic_allows_a_file_without_runpath() {
+        let mut temp = TempDir::new().unwrap();
+        let elf = temp.child("no-runpath").unwrap().join("libggml-base.so.1");
+        fs::write(&elf, synthetic_elf(&["libcrispasr.so.1"], None)).unwrap();
+
+        let info = elf_dynamic(&elf).unwrap();
+        assert_eq!(info.needed, vec!["libcrispasr.so.1"]);
+        assert_eq!(info.runpath, None);
+    }
+
+    #[test]
+    fn elf_dynamic_rejects_a_missing_dynamic_section() {
+        let mut temp = TempDir::new().unwrap();
+        let elf = temp.child("no-dynamic").unwrap().join("libtest.so");
+        fs::write(&elf, synthetic_elf_with(&[], None, false)).unwrap();
+
+        let error = elf_dynamic(&elf).unwrap_err();
+        assert!(error.contains("no dynamic section"), "{}", error);
+    }
+
+    #[test]
+    fn elf_dynamic_rejects_truncated_section_headers() {
+        let mut temp = TempDir::new().unwrap();
+        let elf = temp.child("truncated-header").unwrap().join("libtest.so");
+        let mut bytes = synthetic_elf(&["libcrispasr.so.1"], Some("$ORIGIN"));
+        bytes.truncate(64 + 64 + 10);
+        fs::write(&elf, bytes).unwrap();
+
+        let error = elf_dynamic(&elf).unwrap_err();
+        assert!(error.contains("truncated ELF"), "{}", error);
+    }
+
+    #[test]
+    fn elf_dynamic_rejects_a_truncated_string_table() {
+        let mut temp = TempDir::new().unwrap();
+        let elf = temp.child("truncated-string-table").unwrap().join("libtest.so");
+        let mut bytes = synthetic_elf(&["libcrispasr.so.1"], Some("$ORIGIN"));
+        let string_table_offset = 64 + 64 * 3 + (1 + 1 + 1 + 1) * 16;
+        bytes.truncate(string_table_offset + 3);
+        fs::write(&elf, bytes).unwrap();
+
+        let error = elf_dynamic(&elf).unwrap_err();
+        assert!(error.contains("dynamic string"), "{}", error);
+    }
+
+    #[test]
+    fn verify_binary_checks_needed_library_and_origin_runpath() {
+        let mut temp = TempDir::new().unwrap();
+        let fixture = temp.child("binary").unwrap();
+        let resource_dir = fixture.join("resources");
+        fs::create_dir_all(&resource_dir).unwrap();
+        let plugin = resource_dir.join("libgsttauriasset.so");
+        fs::write(&plugin, b"plugin").unwrap();
+        let binary = fixture.join("timbre-desktop");
+        write_elf(
+            &binary,
+            &["libcrispasr.so.1"],
+            Some("$ORIGIN/../lib/Timbre"),
+        );
+
+        verify_binary(&binary, &resource_dir, std::slice::from_ref(&plugin)).unwrap();
+        verify_deb_runpath(&binary).unwrap();
+
+        write_elf(&binary, &["libc.so.6"], Some("$ORIGIN"));
+        let error = verify_binary(&binary, &resource_dir, std::slice::from_ref(&plugin))
+            .unwrap_err();
+        assert!(error.contains("does not link libcrispasr.so.1"), "{}", error);
+
+        write_elf(&binary, &["libcrispasr.so.1"], Some("/absolute/path"));
+        let error = verify_binary(&binary, &resource_dir, std::slice::from_ref(&plugin))
+            .unwrap_err();
+        assert!(error.contains("no $ORIGIN RUNPATH"), "{}", error);
+
+        write_elf(&binary, &["libcrispasr.so.1"], Some("$ORIGIN"));
+        let error = verify_deb_runpath(&binary).unwrap_err();
+        assert!(error.contains("$ORIGIN/../lib/Timbre"), "{}", error);
+    }
+
+    #[test]
+    fn verify_binary_rejects_a_missing_runpath() {
+        let mut temp = TempDir::new().unwrap();
+        let fixture = temp.child("binary-no-runpath").unwrap();
+        let resource_dir = fixture.join("resources");
+        fs::create_dir_all(&resource_dir).unwrap();
+        let plugin = resource_dir.join("libgsttauriasset.so");
+        fs::write(&plugin, b"plugin").unwrap();
+        let binary = fixture.join("timbre-desktop");
+        write_elf(&binary, &["libcrispasr.so.1"], None);
+
+        let error =
+            verify_binary(&binary, &resource_dir, std::slice::from_ref(&plugin)).unwrap_err();
+        assert!(error.contains("no $ORIGIN RUNPATH"), "{}", error);
+    }
+
+    #[test]
+    fn verify_runtime_libs_accepts_origin_runpaths_and_required_dependencies() {
+        let mut temp = TempDir::new().unwrap();
+        let lib_dir = temp.child("runtime-libs").unwrap();
+        write_elf(
+            &lib_dir.join("libcrispasr.so.1"),
+            &["libggml.so.1", "libggml-base.so.1", "libggml-cpu.so.1"],
+            Some("$ORIGIN"),
+        );
+        write_elf(&lib_dir.join("libggml.so.1"), &[], Some("$ORIGIN"));
+        write_elf(&lib_dir.join("libggml-base.so.1"), &[], None);
+        write_elf(&lib_dir.join("libggml-cpu.so.1"), &[], Some("$ORIGIN"));
+
+        verify_runtime_libs(&lib_dir).unwrap();
+    }
+
+    #[test]
+    fn verify_runtime_libs_rejects_missing_libraries_and_absolute_runpaths() {
+        let mut temp = TempDir::new().unwrap();
+        let missing_dir = temp.child("missing-runtime-libs").unwrap();
+        write_elf(&missing_dir.join("libcrispasr.so.1"), &[], Some("$ORIGIN"));
+        let error = verify_runtime_libs(&missing_dir).unwrap_err();
+        assert!(error.contains("missing runtime library"), "{}", error);
+
+        let bad_runpath_dir = temp.child("bad-runpath-libs").unwrap();
+        write_elf(
+            &bad_runpath_dir.join("libcrispasr.so.1"),
+            &["libggml.so.1", "libggml-base.so.1", "libggml-cpu.so.1"],
+            Some("$ORIGIN"),
+        );
+        write_elf(&bad_runpath_dir.join("libggml.so.1"), &[], Some("$ORIGIN"));
+        write_elf(&bad_runpath_dir.join("libggml-base.so.1"), &[], None);
+        write_elf(
+            &bad_runpath_dir.join("libggml-cpu.so.1"),
+            &[],
+            Some("/absolute/lib"),
+        );
+        let error = verify_runtime_libs(&bad_runpath_dir).unwrap_err();
+        assert!(error.contains("$ORIGIN RUNPATH"), "{}", error);
     }
 }

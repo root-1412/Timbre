@@ -89,9 +89,10 @@ desktop crate depends on it by path.
 | `error` | Typed engine error contract |
 
 The core has no Tauri dependency, so it is unit-tested on every platform and
-reused by the CLI, engine, release helper, and desktop shell. The Android app
-shares the catalog JSON and currently mirrors the catalog/recommendation flow
-in Kotlin.
+reused by the CLI, release helper, and desktop shell. The audio engine is
+intentionally independent of `timbre-core` and does not depend on it. The
+Android app is native Kotlin and does not link `timbre-core`; it shares the
+catalog JSON and mirrors the catalog/recommendation flow in Kotlin.
 
 ### Persistence names
 
@@ -132,15 +133,15 @@ Models that do not fit are shown as **Not recommended** with the reason
 (“needs at least 5 GB RAM”, “not available for android-arm64”) instead of being
 silently hidden.
 
-## Engine plan
+## Engines
 
-| Task | Engine | Crate / tool |
-|---|---|---|
-| Clean Media | ONNX | `ort` (ONNX Runtime) |
-| Music 4-stem | ONNX | `ort` |
-| Denoise | Native | DeepFilterNet `libDF` (Rust) |
-| Transcription | Cohere (GGUF) | CrispASR (`cohere_v2` backend) |
-| Text-prompt isolation | GGUF | audio.cpp (sidecar process) |
+| Task | Engine | Crate / tool | Status |
+|---|---|---|---|
+| Clean Media | ONNX | `ort` (ONNX Runtime) in `timbre-engine::bandit` | shipped (CLI, desktop Studio, Mixer) |
+| Music 4-stem | ONNX | `ort` (ONNX Runtime) in `timbre-engine::bs_roformer` | shipped (CLI, desktop Studio) |
+| Denoise | Native | DeepFilterNet `libDF` (Rust) | cataloged model, runtime integration pending |
+| Transcription | Cohere (GGUF) | CrispASR (`cohere_v2` backend) in `timbre-asr` | shipped (desktop Transcribe) |
+| Text-prompt isolation | GGUF | audio.cpp (sidecar process) | planned |
 
 ### Transcription path
 
@@ -226,11 +227,14 @@ device-owner provisioning.
 
 1. **Core** — hardware probe, catalog, recommendation, model store, update
    manifest; CLI; tests. *(done)*
-2. **Desktop shell** — Tauri window, device panel, task cards, install flow,
-   installed list. *(in progress)*
-3. **Engines** — ONNX worker for Bandit/BS-RoFormer; DeepFilterNet; CrispASR
-   (Cohere Transcribe 2).
+2. **Desktop shell** — Tauri window with Home, Studio, Mixer, Editor,
+   Transcribe, Projects, Models and Settings views, model import and installed
+   list, persisted settings, and in-app updates. *(done)*
+3. **Engines** — ONNX Runtime Bandit v2 and BS-RoFormer 4-stem separation in
+   `timbre-engine`; CrispASR Cohere transcription in `timbre-asr`. *(shipped;
+   DeepFilterNet and audio.cpp SAM Audio runtimes still planned)*
 4. **Updates + CI** — GitHub Actions builds, signed manifest, in-app updater.
+   *(done)*
 5. **Android** — native Kotlin + Jetpack Compose shell, SAF import, foreground
    service, APK update.
 6. **Packaging** — Windows installer, Linux AppImage/Flatpak, APK.

@@ -7,7 +7,7 @@ use timbre_core::catalog::{ModelCatalog, ModelEntry, Task};
 use timbre_core::hardware::{HardwareProfile, PlatformKey, current_platform_key};
 use timbre_core::modelstore::ModelStore;
 use timbre_core::recommend::{Recommendation, Recommender};
-use timbre_core::update::{UpdateAsset, UpdateManifest, verified_update_asset, verify_asset};
+use timbre_core::update::{UpdateAsset, UpdateManifest, verified_update_asset, verify_asset_hash};
 use timbre_engine::pipeline::{SeparationOptions, separate_file};
 
 #[derive(Parser, Debug)]
@@ -462,13 +462,11 @@ fn update(command: UpdateCommand) -> Result<()> {
                 let platform = resolve_platform_key(platform)?;
                 let public_key = resolve_update_public_key(public_key)?;
                 let asset = verified_update_asset(&manifest, &platform, &public_key)
-                    .with_context(|| {
-                        format!("could not verify manifest for platform {platform}")
-                    })?
+                    .with_context(|| format!("could not verify manifest for platform {platform}"))?
                     .ok_or_else(|| {
                         anyhow!("manifest publishes no artifact for platform `{platform}`")
                     })?;
-                verify_asset(&path, asset)
+                verify_asset_hash(&path, asset)
                     .with_context(|| format!("could not verify {}", path.display()))?;
                 println!(
                     "{} matches the manifest SHA-256 and signature",
@@ -486,7 +484,7 @@ fn update(command: UpdateCommand) -> Result<()> {
                 size_bytes: None,
                 signature: None,
             };
-            verify_asset(&path, &asset)
+            verify_asset_hash(&path, &asset)
                 .with_context(|| format!("could not verify {}", path.display()))?;
             println!("{} matches the expected SHA-256", path.display());
             Ok(())
@@ -558,7 +556,13 @@ fn print_model(model: &ModelEntry) {
         if model.requirements.platforms.is_empty() {
             "any".to_string()
         } else {
-            model.requirements.platforms.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+            model
+                .requirements
+                .platforms
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
         }
     );
     println!("  {}", model.description);
@@ -641,5 +645,22 @@ mod tests {
             "abc",
         ]);
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn update_public_key_flag_is_trimmed_and_empty_is_rejected() {
+        assert_eq!(
+            resolve_update_public_key(Some("  abc123  ".to_string())).unwrap(),
+            "abc123"
+        );
+        assert!(resolve_update_public_key(Some("   ".to_string())).is_err());
+    }
+
+    #[test]
+    fn platform_resolution_uses_override_or_current_device() {
+        let override_key = resolve_platform_key(Some("Windows-AMD64".to_string())).unwrap();
+        assert_eq!(override_key.as_str(), "windows-x86_64");
+        assert_eq!(resolve_platform_key(None).unwrap(), current_platform_key());
+        assert!(resolve_platform_key(Some("linux".to_string())).is_err());
     }
 }

@@ -31,7 +31,7 @@ const FRAMES: usize = 801;
 const CHUNK_SECONDS: f64 = 8.0;
 const HOP_SECONDS: f64 = 4.0;
 const STEMS: usize = 4;
-type StemSpectra = Vec<Vec<Vec<f32>>>;
+type StemSpectra = [[Vec<f32>; 2]; STEMS];
 
 #[derive(Debug, Clone, Default)]
 pub struct MusicSeparationOptions {
@@ -75,9 +75,9 @@ impl BsRoformerModel {
         &mut self,
         input: &Audio,
         options: &MusicSeparationOptions,
-        outputs: [&Path; 4],
+        outputs: [&Path; STEMS],
         progress: &mut F,
-    ) -> Result<[f32; 4]>
+    ) -> Result<[f32; STEMS]>
     where
         F: FnMut(f32, &str),
     {
@@ -94,11 +94,14 @@ impl BsRoformerModel {
         if stereo.channels().iter().all(|channel| channel.is_empty()) {
             return Err(EngineError::InvalidAudio("audio input is empty".into()));
         }
+        let channels: &[Vec<f32>; 2] = stereo.channels().try_into().map_err(|_| {
+            EngineError::InvalidAudio("stereo conversion did not produce two channels".into())
+        })?;
 
         let chunk_samples = (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
         let hop_samples = (HOP_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
 
-        let length = stereo.channels()[0].len();
+        let length = channels[0].len();
 
         let temp_directory = outputs[0]
             .parent()
@@ -109,7 +112,7 @@ impl BsRoformerModel {
         let cancel = options.cancel.as_deref();
 
         separate_windows(
-            stereo.channels(),
+            channels,
             chunk_samples,
             hop_samples,
             &mut writer,
@@ -130,10 +133,13 @@ impl BsRoformerModel {
         Ok(peaks)
     }
 
-    fn run_chunk(&mut self, specs: &[crate::stft::Spectrum]) -> Result<(StemSpectra, StemSpectra)> {
+    fn run_chunk(
+        &mut self,
+        specs: &[crate::stft::Spectrum; 2],
+    ) -> Result<(StemSpectra, StemSpectra)> {
         let mut real = Vec::with_capacity(2 * BINS * FRAMES);
         let mut imag = Vec::with_capacity(2 * BINS * FRAMES);
-        for spec in specs.iter().take(2) {
+        for spec in specs {
             for bin in 0..BINS {
                 for frame in 0..FRAMES {
                     let index = spec.index(bin, frame);
@@ -149,14 +155,16 @@ impl BsRoformerModel {
             }
         }
 
-        let real_tensor = Tensor::from_array(([1usize, 2, BINS, FRAMES], real)).map_err(|error| {
-            EngineError::Inference(format!("could not build BS-RoFormer real input: {error}"))
-        })?;
-        let imag_tensor = Tensor::from_array(([1usize, 2, BINS, FRAMES], imag)).map_err(|error| {
-            EngineError::Inference(format!(
-                "could not build BS-RoFormer imaginary input: {error}"
-            ))
-        })?;
+        let real_tensor =
+            Tensor::from_array(([1usize, 2, BINS, FRAMES], real)).map_err(|error| {
+                EngineError::Inference(format!("could not build BS-RoFormer real input: {error}"))
+            })?;
+        let imag_tensor =
+            Tensor::from_array(([1usize, 2, BINS, FRAMES], imag)).map_err(|error| {
+                EngineError::Inference(format!(
+                    "could not build BS-RoFormer imaginary input: {error}"
+                ))
+            })?;
         let outputs = self
             .session
             .run(ort::inputs!["spec_real" => real_tensor, "spec_imag" => imag_tensor])
@@ -164,14 +172,14 @@ impl BsRoformerModel {
                 EngineError::Inference(format!("BS-RoFormer inference failed: {error}"))
             })?;
 
-        let (shape, real_data) = outputs["out_spec_real"]
+        let (real_shape, real_data) = outputs["out_spec_real"]
             .try_extract_tensor::<f32>()
             .map_err(|error| {
                 EngineError::Inference(format!(
                     "BS-RoFormer real output is not a float tensor: {error}"
                 ))
             })?;
-        let (_, imag_data) = outputs["out_spec_imag"]
+        let (imag_shape, imag_data) = outputs["out_spec_imag"]
             .try_extract_tensor::<f32>()
             .map_err(|error| {
                 EngineError::Inference(format!(
@@ -180,23 +188,29 @@ impl BsRoformerModel {
             })?;
 
         let expected = STEMS * 2 * BINS * FRAMES;
-        if real_data.len() != expected || imag_data.len() != expected {
+        let expected_shape = [1i64, STEMS as i64, 2, BINS as i64, FRAMES as i64];
+        let real_dims: &[i64] = real_shape;
+        let imag_dims: &[i64] = imag_shape;
+        if real_data.len() != expected
+            || imag_data.len() != expected
+            || real_dims != expected_shape
+            || imag_dims != expected_shape
+        {
             return Err(EngineError::Inference(format!(
-                "BS-RoFormer returned shapes {:?}; expected {} floats per output",
-                shape, expected
+                "BS-RoFormer returned shapes {:?} and {:?}; expected {:?} ({} floats per output)",
+                real_shape, imag_shape, expected_shape, expected
             )));
         }
 
-        let mut out_real = vec![vec![Vec::new(); 2]; STEMS];
-        let mut out_imag = vec![vec![Vec::new(); 2]; STEMS];
-        for stem in 0..STEMS {
-            for channel in 0..2 {
-                let offset = (stem * 2 + channel) * BINS * FRAMES;
-                out_real[stem][channel] = real_data[offset..offset + BINS * FRAMES].to_vec();
-                out_imag[stem][channel] = imag_data[offset..offset + BINS * FRAMES].to_vec();
-            }
-        }
-        Ok((out_real, out_imag))
+        let split = |data: &[f32]| -> StemSpectra {
+            std::array::from_fn(|stem| {
+                std::array::from_fn(|channel| {
+                    let offset = (stem * 2 + channel) * BINS * FRAMES;
+                    data[offset..offset + BINS * FRAMES].to_vec()
+                })
+            })
+        };
+        Ok((split(real_data), split(imag_data)))
     }
 }
 
@@ -211,18 +225,18 @@ fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<()> {
 /// the temporary stems. `run_chunk` is called only after the cancellation
 /// check so a cancelled job never invokes inference.
 fn separate_windows<F>(
-    channels: &[Vec<f32>],
+    channels: &[Vec<f32>; 2],
     chunk_samples: usize,
     hop_samples: usize,
     writer: &mut TempStemWriter,
     cancel: Option<&AtomicBool>,
     progress: &mut F,
-    mut run_chunk: impl FnMut(&[crate::stft::Spectrum]) -> Result<(StemSpectra, StemSpectra)>,
+    mut run_chunk: impl FnMut(&[crate::stft::Spectrum; 2]) -> Result<(StemSpectra, StemSpectra)>,
 ) -> Result<()>
 where
     F: FnMut(f32, &str),
 {
-    let length = channels.first().map(Vec::len).unwrap_or(0);
+    let length = channels[0].len();
     let stft = Stft::new_unnormalized(N_FFT, HOP);
     let starts = chunk_starts(length, hop_samples);
 
@@ -230,28 +244,23 @@ where
         check_cancelled(cancel)?;
         let end = (start + chunk_samples).min(length);
         let valid = end - start;
+        let has_next = start + hop_samples < length;
         let fade_in = if start > 0 { hop_samples } else { 0 };
-        let fade_out = if end < length { hop_samples } else { 0 };
+        let fade_out = if has_next { hop_samples } else { 0 };
         let fade = fade_window(chunk_samples, fade_in, fade_out);
-        let mut segments = Vec::with_capacity(2);
-        for samples in channels.iter().take(2) {
+        let specs: [crate::stft::Spectrum; 2] = std::array::from_fn(|channel| {
             let mut segment = vec![0f32; chunk_samples];
-            segment[..valid].copy_from_slice(&samples[start..end]);
-            segments.push(segment);
-        }
-
-        let specs: Vec<_> = segments
-            .iter()
-            .map(|segment| stft.forward(segment))
-            .collect();
+            segment[..valid].copy_from_slice(&channels[channel][start..end]);
+            stft.forward(&segment)
+        });
         let (out_real, out_imag) = run_chunk(&specs)?;
 
         let mut weighted: [[Vec<f32>; 2]; STEMS] =
             std::array::from_fn(|_| [Vec::new(), Vec::new()]);
         for stem in 0..STEMS {
-            for (channel, spec) in specs.iter().enumerate() {
+            for channel in 0..2 {
                 let samples = stft.inverse_from_spectrum(
-                    spec,
+                    &specs[channel],
                     &out_real[stem][channel],
                     &out_imag[stem][channel],
                     chunk_samples,
@@ -389,10 +398,7 @@ impl TempStemFiles {
             .map(|duration| duration.as_nanos())
             .unwrap_or(0);
         let sequence = TEMP_RUN_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let prefix = format!(
-            ".timbre-stems-{}-{nanos}-{sequence}",
-            std::process::id()
-        );
+        let prefix = format!(".timbre-stems-{}-{nanos}-{sequence}", std::process::id());
         Self {
             paths: STEM_NAMES.map(|name| directory.join(format!("{prefix}-{name}.f32"))),
         }
@@ -425,9 +431,9 @@ impl TempStemWriter {
                 .with_context(|| format!("could not create temporary stem {}", path.display()))?;
             files.push(BufWriter::new(file));
         }
-        let files: [BufWriter<File>; STEMS] = files
-            .try_into()
-            .map_err(|_| EngineError::InvalidOptions(format!("expected {STEMS} temporary stem files")))?;
+        let files: [BufWriter<File>; STEMS] = files.try_into().map_err(|_| {
+            EngineError::InvalidOptions(format!("expected {STEMS} temporary stem files"))
+        })?;
         Ok(Self {
             files,
             overlap: StreamingOverlapAdd::new(),
@@ -481,7 +487,7 @@ fn write_final_outputs(
     temp_paths: &[PathBuf; STEMS],
     raw_peaks: [f32; STEMS],
     frames: usize,
-    outputs: [&Path; 4],
+    outputs: [&Path; STEMS],
     sample_rate: u32,
     cancel: Option<&AtomicBool>,
 ) -> Result<[f32; STEMS]> {
@@ -570,6 +576,66 @@ mod tests {
             vec![0, 176_400, 352_800, 529_200]
         );
         assert_eq!(chunk_starts(100, 176_400), vec![0]);
+    }
+
+    #[test]
+    fn overlap_fades_out_when_previous_chunk_reaches_input_end() {
+        let directory = tempfile::tempdir().unwrap();
+        let temp_files = TempStemFiles::new(directory.path());
+        let mut writer = TempStemWriter::create(temp_files.paths()).unwrap();
+        let chunk_samples = (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
+        let hop_samples = (HOP_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
+        // Longer than the hop but shorter than a full chunk: the first window
+        // reaches the input end while the second window still overlaps it.
+        let length = hop_samples + hop_samples / 2;
+        let channels = [vec![1.0f32; length], vec![1.0f32; length]];
+        let mut calls = 0usize;
+
+        separate_windows(
+            &channels,
+            chunk_samples,
+            hop_samples,
+            &mut writer,
+            None,
+            &mut |_, _| {},
+            |specs| {
+                let factor = if calls == 0 { 1.0 } else { 2.0 };
+                calls += 1;
+                let real: StemSpectra = std::array::from_fn(|_| {
+                    std::array::from_fn(|channel| {
+                        specs[channel]
+                            .re()
+                            .iter()
+                            .map(|value| value * factor)
+                            .collect()
+                    })
+                });
+                let imag: StemSpectra = std::array::from_fn(|_| {
+                    std::array::from_fn(|channel| {
+                        specs[channel]
+                            .im()
+                            .iter()
+                            .map(|value| value * factor)
+                            .collect()
+                    })
+                });
+                Ok((real, imag))
+            },
+        )
+        .unwrap();
+        writer.finish().unwrap();
+        assert_eq!(calls, 2);
+
+        let bytes = std::fs::read(&temp_files.paths()[0]).unwrap();
+        let frame = hop_samples + hop_samples / 4;
+        let offset = frame * 2 * std::mem::size_of::<f32>();
+        let sample = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+        let fade = fade_window(chunk_samples, hop_samples, 0)[frame - hop_samples];
+        let expected = (1.0 - fade) + fade * 2.0;
+        assert!(
+            (sample - expected).abs() < 2e-3,
+            "overlap sample {sample}, expected {expected} (fade {fade})"
+        );
     }
 
     #[test]
@@ -678,7 +744,7 @@ mod tests {
     fn cancelled_separation_stops_before_inference_and_cleans_temp_files() {
         let directory = tempfile::tempdir().unwrap();
         let cancel = Arc::new(AtomicBool::new(true));
-        let channels = vec![vec![0.0f32; 44_100 * 8]; 2];
+        let channels = [vec![0.0f32; 44_100 * 8], vec![0.0f32; 44_100 * 8]];
 
         let temp_paths = {
             let temp_files = TempStemFiles::new(directory.path());

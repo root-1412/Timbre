@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
 
 import { createAsyncGuard } from "../async.js";
 import {
@@ -353,8 +353,8 @@ async function exportEdit() {
   }
   let outputPath;
   try {
-    outputPath = await save({
-      defaultPath: `${(editor.name || "edit").replace(/\.[^.]+$/, "")}-edit.wav`,
+    outputPath = await invoke("pick_output_file", {
+      defaultName: `${(editor.name || "edit").replace(/\.[^.]+$/, "")}-edit.wav`,
       filters: [{ name: "WAV", extensions: ["wav"] }],
     });
   } catch (error) {
@@ -365,15 +365,15 @@ async function exportEdit() {
 
   state.activeJobs += 1;
   try {
-    await invoke("render_editor", {
+    await invoke("render_edit", {
       sourcePath: editor.decodedPath,
       outputPath,
       options: {
-        trimStart: region.start / 1000,
-        trimEnd: region.end / 1000,
-        fadeIn: editor.fadeIn,
-        fadeOut: editor.fadeOut,
-        gainDb: editor.gainDb,
+        trim_start: region.start / 1000,
+        trim_end: region.end / 1000,
+        fade_in: editor.fadeIn,
+        fade_out: editor.fadeOut,
+        gain_db: editor.gainDb,
       },
     });
     toast("Edit exported.", "success");
@@ -660,9 +660,5 @@ export function unmount() {
     refs.resizeObserver = null;
   }
   window.removeEventListener("resize", drawWaveform);
-}
-
-export function dispose() {
-  unmount();
 }
 

@@ -10,7 +10,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::hardware::{CpuFeature, HardwareProfile, PlatformKey};
+use crate::hardware::{CpuFeature, PlatformKey};
 
 /// The bundled catalog. Replace this file on release to add new models.
 pub const BUILTIN_CATALOG: &str = include_str!("../../../assets/catalog/models.json");
@@ -168,7 +168,8 @@ pub struct Requirements {
 }
 
 impl Requirements {
-    pub fn supports_platform(&self, platform_key: &PlatformKey) -> bool {
+    /// Whether these requirements allow `platform_key`.
+    pub fn allows_platform(&self, platform_key: &PlatformKey) -> bool {
         self.platforms.is_empty()
             || self
                 .platforms
@@ -210,9 +211,8 @@ impl ModelEntry {
         self.total_size_bytes() / (1024 * 1024)
     }
 
-    pub fn supports_platform(&self, hardware: &HardwareProfile) -> bool {
-        self.requirements
-            .supports_platform(&hardware.platform_key())
+    pub fn supports_platform(&self, platform_key: &PlatformKey) -> bool {
+        self.requirements.allows_platform(platform_key)
     }
 
     pub fn primary_file(&self) -> Option<&ModelFile> {
@@ -237,7 +237,9 @@ pub enum CatalogError {
     Empty,
     #[error("catalog schema version {found} is newer than supported ({supported})")]
     UnsupportedSchema { found: u32, supported: u32 },
-    #[error("unknown task `{0}` (try clean-media, music-4stem, denoise, transcription, text-prompt-separation)")]
+    #[error(
+        "unknown task `{0}` (try clean-media, music-4stem, denoise, transcription, text-prompt-separation)"
+    )]
     UnknownTask(String),
     #[error("unknown engine `{0}` (try onnx, gguf, native, cohere)")]
     UnknownEngine(String),
@@ -247,6 +249,12 @@ pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 
 impl ModelCatalog {
     /// Parse a catalog document.
+    ///
+    /// # Errors
+    /// Returns [`CatalogError::Json`] when the JSON is malformed or contains an
+    /// unknown task, engine, or CPU feature; [`CatalogError::UnsupportedSchema`]
+    /// when `schema_version` is newer than [`SUPPORTED_SCHEMA_VERSION`]; and
+    /// [`CatalogError::Empty`] when the catalog lists no models.
     pub fn parse(json: &str) -> Result<Self, CatalogError> {
         let catalog: ModelCatalog = serde_json::from_str(json)?;
         if catalog.schema_version > SUPPORTED_SCHEMA_VERSION {
@@ -262,6 +270,9 @@ impl ModelCatalog {
     }
 
     /// The catalog compiled into the app.
+    ///
+    /// # Errors
+    /// Returns [`CatalogError`] when the bundled catalog fails to parse.
     pub fn builtin() -> Result<Self, CatalogError> {
         Self::parse(BUILTIN_CATALOG)
     }
@@ -322,12 +333,7 @@ mod tests {
 
     #[test]
     fn engine_round_trip() {
-        for engine in [
-            Engine::Onnx,
-            Engine::Gguf,
-            Engine::Native,
-            Engine::Cohere,
-        ] {
+        for engine in [Engine::Onnx, Engine::Gguf, Engine::Native, Engine::Cohere] {
             let parsed: Engine = engine.to_string().parse().unwrap();
             assert_eq!(parsed, engine);
         }
@@ -385,7 +391,7 @@ mod tests {
                 stems: vec![],
             }
         };
-        assert!(requirements.supports_platform(&"linux-x86_64".parse().unwrap()));
-        assert!(!requirements.supports_platform(&"android-arm64".parse().unwrap()));
+        assert!(requirements.allows_platform(&"linux-x86_64".parse().unwrap()));
+        assert!(!requirements.allows_platform(&"android-arm64".parse().unwrap()));
     }
 }

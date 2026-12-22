@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
 import { button, chip, h, retryDashboard, toast } from "../dom.js";
-import { formatMb, formatMinutes, modelSizeMb } from "../format.js";
+import { estimateTranscriptionMinutes, formatMb, modelSizeMb } from "../format.js";
 
 const ACTIONABLE_TASKS = ["clean-media", "music-4stem", "transcription"];
 
@@ -95,8 +95,8 @@ function renderTaskGroup({ task, recommendations }) {
   const metaChips = [
     chip(`${formatMb(model.requirements.min_ram_mb)} RAM`),
     chip(model.license),
-    formatMinutes(model.requirements.estimated_rtf)
-      ? chip(`${formatMinutes(model.requirements.estimated_rtf)} / 4-min file`)
+    estimateTranscriptionMinutes(model.requirements.estimated_rtf)
+      ? chip(`${estimateTranscriptionMinutes(model.requirements.estimated_rtf)} / 4-min file`)
       : null,
     model.files.length > 1 ? chip(`${model.files.length} files`) : null,
   ].filter(Boolean);

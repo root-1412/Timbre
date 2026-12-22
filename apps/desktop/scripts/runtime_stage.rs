@@ -1,12 +1,12 @@
-//! Shared Linux runtime staging helpers for the desktop build and bundle scripts.
+//! Shared runtime staging helpers for the desktop build and bundle scripts.
 //!
-//! Included by `src-tauri/build.rs` and the standalone scripts under
-//! `apps/desktop/scripts` so they all agree on the CrispASR library set and ELF
-//! runpath handling.
+//! Included by the standalone scripts under `apps/desktop/scripts` so they all
+//! agree on the CrispASR library set, build-tree discovery, and ELF metadata
+//! handling.
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const RUNTIME_LIBRARIES: &[(&str, &str)] = &[
     ("src/libcrispasr.so.1", "libcrispasr.so.1"),
@@ -17,8 +17,20 @@ pub const RUNTIME_LIBRARIES: &[(&str, &str)] = &[
 
 /// Pick the most recently built CrispASR tree, not an arbitrary stale one.
 pub fn newest_runtime_dir(build_root: &Path) -> Option<PathBuf> {
+    newest_runtime_dir_with(build_root, |candidate| {
+        fs::metadata(candidate)
+            .and_then(|metadata| metadata.modified())
+            .unwrap_or(UNIX_EPOCH)
+    })
+}
+
+/// Pick the CrispASR tree with the newest timestamp from an injectable lookup.
+pub fn newest_runtime_dir_with<F>(build_root: &Path, modified: F) -> Option<PathBuf>
+where
+    F: Fn(&Path) -> SystemTime,
+{
     let packages = fs::read_dir(build_root).ok()?;
-    let mut newest: Option<(std::time::SystemTime, PathBuf)> = None;
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
 
     for package in packages.flatten() {
         let Ok(hashes) = fs::read_dir(package.path()) else {
@@ -29,20 +41,208 @@ pub fn newest_runtime_dir(build_root: &Path) -> Option<PathBuf> {
             if !candidate.is_dir() {
                 continue;
             }
-            let modified = fs::metadata(&candidate)
-                .and_then(|metadata| metadata.modified())
-                .unwrap_or(UNIX_EPOCH);
+            let modified_time = modified(&candidate);
             if newest
                 .as_ref()
-                .map(|(current, _)| modified > *current)
+                .map(|(current, _)| modified_time > *current)
                 .unwrap_or(true)
             {
-                newest = Some((modified, candidate));
+                newest = Some((modified_time, candidate));
             }
         }
     }
 
     newest.map(|(_, path)| path)
+}
+
+fn to_usize(value: u64) -> Option<usize> {
+    if value <= usize::MAX as u64 {
+        Some(value as usize)
+    } else {
+        None
+    }
+}
+
+fn read_u16(bytes: &[u8], offset: usize) -> Result<u16, String> {
+    let end = offset
+        .checked_add(2)
+        .ok_or_else(|| "truncated ELF header".to_string())?;
+    let raw = bytes
+        .get(offset..end)
+        .ok_or_else(|| "truncated ELF header".to_string())?;
+    Ok(u16::from_le_bytes([raw[0], raw[1]]))
+}
+
+fn read_u32(bytes: &[u8], offset: usize) -> Result<u32, String> {
+    let end = offset
+        .checked_add(4)
+        .ok_or_else(|| "truncated ELF data".to_string())?;
+    let raw = bytes
+        .get(offset..end)
+        .ok_or_else(|| "truncated ELF data".to_string())?;
+    Ok(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
+}
+
+fn read_u64(bytes: &[u8], offset: usize) -> Result<u64, String> {
+    let end = offset
+        .checked_add(8)
+        .ok_or_else(|| "truncated ELF data".to_string())?;
+    let raw = bytes
+        .get(offset..end)
+        .ok_or_else(|| "truncated ELF data".to_string())?;
+    Ok(u64::from_le_bytes([
+        raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+    ]))
+}
+
+struct ElfSection {
+    kind: u32,
+    address: u64,
+    offset: usize,
+    size: usize,
+}
+
+fn parse_sections(bytes: &[u8]) -> Result<Vec<ElfSection>, String> {
+    const ELFCLASS64: u8 = 2;
+    const ELFDATA2LSB: u8 = 1;
+    if bytes.len() < 64 || &bytes[0..4] != b"\x7fELF" {
+        return Err("not an ELF file".to_string());
+    }
+    if bytes[4] != ELFCLASS64 || bytes[5] != ELFDATA2LSB {
+        return Err("not a little-endian ELF64 file".to_string());
+    }
+
+    let section_offset =
+        to_usize(read_u64(bytes, 0x28)?).ok_or_else(|| "invalid ELF section header".to_string())?;
+    let section_size = read_u16(bytes, 0x3A)? as usize;
+    let section_count = read_u16(bytes, 0x3C)? as usize;
+    if section_size < 64 || section_offset == 0 {
+        return Err("invalid ELF section header".to_string());
+    }
+
+    let mut sections = Vec::new();
+    for index in 0..section_count {
+        let base = index
+            .checked_mul(section_size)
+            .and_then(|delta| section_offset.checked_add(delta))
+            .ok_or_else(|| "invalid ELF section header".to_string())?;
+        let end = base
+            .checked_add(64)
+            .ok_or_else(|| "invalid ELF section header".to_string())?;
+        if end > bytes.len() {
+            return Err("truncated ELF section header".to_string());
+        }
+        sections.push(ElfSection {
+            kind: read_u32(bytes, base + 4)?,
+            address: read_u64(bytes, base + 16)?,
+            offset: to_usize(read_u64(bytes, base + 24)?)
+                .ok_or_else(|| "invalid ELF section header".to_string())?,
+            size: to_usize(read_u64(bytes, base + 32)?)
+                .ok_or_else(|| "invalid ELF section header".to_string())?,
+        });
+    }
+    Ok(sections)
+}
+
+/// Raw dynamic-section metadata shared by the RUNPATH patcher and verifier.
+pub struct ElfDynamicLayout {
+    pub string_table_offset: usize,
+    pub needed_offsets: Vec<usize>,
+    pub runpath_offsets: Vec<usize>,
+}
+
+/// Parse the ELF section table, dynamic entries, and string-table location.
+pub fn parse_elf_dynamic_layout(bytes: &[u8]) -> Result<ElfDynamicLayout, String> {
+    let sections = parse_sections(bytes)?;
+    let dynamic = sections
+        .iter()
+        .find(|section| section.kind == 6)
+        .ok_or_else(|| "no dynamic section".to_string())?;
+    let dynamic_end = dynamic
+        .offset
+        .checked_add(dynamic.size)
+        .ok_or_else(|| "truncated ELF dynamic section".to_string())?;
+    if dynamic.offset > bytes.len() || dynamic_end > bytes.len() {
+        return Err("truncated ELF dynamic section".to_string());
+    }
+
+    let mut string_table_addr = None;
+    let mut needed_offsets = Vec::new();
+    let mut runpath_offsets = Vec::new();
+    let mut position = dynamic.offset;
+    while position + 16 <= dynamic_end {
+        let tag = read_u64(bytes, position)?;
+        let value = read_u64(bytes, position + 8)?;
+        match tag {
+            0 => break,
+            1 => needed_offsets
+                .push(to_usize(value).ok_or_else(|| "invalid dynamic string offset".to_string())?),
+            5 => string_table_addr = Some(value),
+            15 | 29 => runpath_offsets
+                .push(to_usize(value).ok_or_else(|| "invalid dynamic string offset".to_string())?),
+            _ => {}
+        }
+        position += 16;
+    }
+
+    let string_table_addr =
+        string_table_addr.ok_or_else(|| "no dynamic string table".to_string())?;
+    let string_table_offset = sections
+        .iter()
+        .find_map(|section| {
+            let end = section.address.saturating_add(section.size as u64);
+            if section.address <= string_table_addr && string_table_addr < end {
+                let delta = to_usize(string_table_addr - section.address)?;
+                section.offset.checked_add(delta)
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| "could not locate dynamic string table".to_string())?;
+
+    Ok(ElfDynamicLayout {
+        string_table_offset,
+        needed_offsets,
+        runpath_offsets,
+    })
+}
+
+fn read_elf_string(
+    bytes: &[u8],
+    string_table_offset: usize,
+    offset: usize,
+) -> Result<String, String> {
+    let start = string_table_offset
+        .checked_add(offset)
+        .ok_or_else(|| "invalid dynamic string offset".to_string())?;
+    let tail = bytes
+        .get(start..)
+        .ok_or_else(|| "dynamic string offset out of range".to_string())?;
+    let end = tail
+        .iter()
+        .position(|byte| *byte == 0)
+        .ok_or_else(|| "unterminated dynamic string".to_string())?;
+    Ok(String::from_utf8_lossy(&tail[..end]).into_owned())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ElfDynamic {
+    pub needed: Vec<String>,
+    pub runpath: Option<String>,
+}
+
+/// Read `DT_NEEDED` names and the effective `DT_RUNPATH`/`DT_RPATH` string.
+pub fn read_elf_dynamic(bytes: &[u8]) -> Result<ElfDynamic, String> {
+    let layout = parse_elf_dynamic_layout(bytes)?;
+    let mut needed = Vec::with_capacity(layout.needed_offsets.len());
+    for &offset in &layout.needed_offsets {
+        needed.push(read_elf_string(bytes, layout.string_table_offset, offset)?);
+    }
+    let runpath = match layout.runpath_offsets.last() {
+        Some(&offset) => Some(read_elf_string(bytes, layout.string_table_offset, offset)?),
+        None => None,
+    };
+    Ok(ElfDynamic { needed, runpath })
 }
 
 /// Replace the ELF `DT_RUNPATH`/`DT_RPATH` string in place.
@@ -53,91 +253,13 @@ pub fn newest_runtime_dir(build_root: &Path) -> Option<PathBuf> {
 /// untouched and makes the sibling libraries resolve in dev and release.
 pub fn patch_elf_runpath(path: &Path, replacement: &str) -> Result<(), String> {
     let mut bytes = fs::read(path).map_err(|error| error.to_string())?;
-    const ELFCLASS64: u8 = 2;
-    const ELFDATA2LSB: u8 = 1;
-    if bytes.len() < 64 || &bytes[0..4] != b"\x7fELF" {
-        return Ok(());
-    }
-    if bytes[4] != ELFCLASS64 || bytes[5] != ELFDATA2LSB {
-        return Ok(());
-    }
-
-    let read_u16 = |offset: usize| u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
-    let read_u32 = |offset: usize| {
-        u32::from_le_bytes([
-            bytes[offset],
-            bytes[offset + 1],
-            bytes[offset + 2],
-            bytes[offset + 3],
-        ])
-    };
-    let read_u64 = |offset: usize| {
-        let mut raw = [0u8; 8];
-        raw.copy_from_slice(&bytes[offset..offset + 8]);
-        u64::from_le_bytes(raw)
+    let layout = match parse_elf_dynamic_layout(&bytes) {
+        Ok(layout) => layout,
+        Err(_) => return Ok(()),
     };
 
-    let section_offset = read_u64(0x28) as usize;
-    let section_size = read_u16(0x3A) as usize;
-    let section_count = read_u16(0x3C) as usize;
-    if section_size < 64 || section_offset == 0 {
-        return Ok(());
-    }
-
-    let mut dynamic = None;
-    for index in 0..section_count {
-        let base = section_offset + index * section_size;
-        if base + 64 > bytes.len() {
-            break;
-        }
-        if read_u32(base + 4) == 6 {
-            dynamic = Some((read_u64(base + 24) as usize, read_u64(base + 32) as usize));
-            break;
-        }
-    }
-    let Some((dynamic_offset, dynamic_size)) = dynamic else {
-        return Ok(());
-    };
-
-    let mut string_table_addr = None;
-    let mut runpath_offsets = Vec::new();
-    let mut position = dynamic_offset;
-    while position + 16 <= dynamic_offset + dynamic_size && position + 16 <= bytes.len() {
-        let tag = read_u64(position);
-        let value = read_u64(position + 8);
-        match tag {
-            0 => break,
-            5 => string_table_addr = Some(value),
-            15 | 29 => runpath_offsets.push(value as usize),
-            _ => {}
-        }
-        position += 16;
-    }
-
-    let Some(string_table_addr) = string_table_addr else {
-        return Ok(());
-    };
-
-    let mut string_table_offset = None;
-    for index in 0..section_count {
-        let base = section_offset + index * section_size;
-        if base + 64 > bytes.len() {
-            break;
-        }
-        let address = read_u64(base + 16);
-        let offset = read_u64(base + 24);
-        let size = read_u64(base + 32);
-        if address <= string_table_addr && string_table_addr < address.saturating_add(size) {
-            string_table_offset = Some(offset as usize + (string_table_addr - address) as usize);
-            break;
-        }
-    }
-    let Some(string_table_offset) = string_table_offset else {
-        return Ok(());
-    };
-
-    for runpath_offset in runpath_offsets {
-        let Some(start) = string_table_offset.checked_add(runpath_offset) else {
+    for runpath_offset in layout.runpath_offsets {
+        let Some(start) = layout.string_table_offset.checked_add(runpath_offset) else {
             continue;
         };
         if start >= bytes.len() {
@@ -146,7 +268,7 @@ pub fn patch_elf_runpath(path: &Path, replacement: &str) -> Result<(), String> {
         let Some(end) = bytes[start..]
             .iter()
             .position(|byte| *byte == 0)
-            .map(|i| start + i)
+            .map(|index| start + index)
         else {
             continue;
         };
@@ -169,7 +291,7 @@ pub fn patch_elf_runpath(path: &Path, replacement: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     fn scratch(name: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -228,20 +350,23 @@ mod tests {
     #[test]
     fn newest_runtime_dir_picks_most_recent_build_tree() {
         let root = scratch("newest");
-        let old = root
-            .join("package-a/hash-1/out/crispasr-build");
-        let new = root
-            .join("package-b/hash-2/out/crispasr-build");
+        let old = root.join("package-a/hash-1/out/crispasr-build");
+        let new = root.join("package-b/hash-2/out/crispasr-build");
         fs::create_dir_all(&old).unwrap();
         fs::create_dir_all(&new).unwrap();
-        let old_time = SystemTime::now() - Duration::from_secs(30);
-        fs::File::open(&old)
-            .unwrap()
-            .set_modified(old_time)
-            .unwrap();
+        let modified = |path: &Path| {
+            if path == old {
+                UNIX_EPOCH + Duration::from_secs(10)
+            } else {
+                UNIX_EPOCH + Duration::from_secs(20)
+            }
+        };
 
-        assert_eq!(newest_runtime_dir(&root), Some(new.clone()));
-        assert_eq!(newest_runtime_dir(&root.join("missing")), None);
+        assert_eq!(newest_runtime_dir_with(&root, modified), Some(new.clone()));
+        assert_eq!(
+            newest_runtime_dir_with(&root.join("missing"), modified),
+            None
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
@@ -258,7 +383,9 @@ mod tests {
         let patched = fs::read(&elf).unwrap();
         assert_eq!(&patched[321..328], b"$ORIGIN");
         assert_eq!(patched[328], 0);
-        assert!(!patched.windows(original.len()).any(|window| window == original.as_bytes()));
+        assert!(!patched
+            .windows(original.len())
+            .any(|window| window == original.as_bytes()));
         let _ = fs::remove_dir_all(&root);
     }
 

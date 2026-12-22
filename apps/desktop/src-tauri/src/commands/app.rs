@@ -21,8 +21,13 @@ pub(crate) async fn get_dashboard(
 }
 
 #[tauri::command]
-pub(crate) fn probe_hardware(state: State<'_, Arc<AppState>>) -> HardwareProfile {
-    state.hardware()
+pub(crate) async fn probe_hardware(
+    state: State<'_, Arc<AppState>>,
+) -> Result<HardwareProfile, String> {
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || state.hardware())
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -53,8 +58,10 @@ pub(crate) fn recommend_models(
 }
 
 #[tauri::command]
-pub(crate) fn get_settings() -> TimbreSettings {
-    TimbreSettings::load().unwrap_or_default()
+pub(crate) async fn get_settings() -> TimbreSettings {
+    tauri::async_runtime::spawn_blocking(|| TimbreSettings::load().unwrap_or_default())
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -63,38 +70,48 @@ pub(crate) fn app_version() -> String {
 }
 
 #[tauri::command]
-pub(crate) fn save_settings(
+pub(crate) async fn save_settings(
     mut settings: TimbreSettings,
     state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
-    if settings
-        .output_dir
-        .as_deref()
-        .is_some_and(|value| value.trim().is_empty())
-    {
-        settings.output_dir = None;
-    }
-    if let Some(output_dir) = settings.output_dir.as_deref() {
-        validate_output_root(output_dir, &state.approved_output_dirs())?;
-    }
-    settings.save().map_err(|error| error.to_string())
+    let approved = state.approved_output_dirs();
+    tauri::async_runtime::spawn_blocking(move || {
+        if settings
+            .output_dir
+            .as_deref()
+            .is_some_and(|value| value.trim().is_empty())
+        {
+            settings.output_dir = None;
+        }
+        if let Some(output_dir) = settings.output_dir.as_deref() {
+            validate_output_root(output_dir, &approved)?;
+        }
+        settings.save().map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-pub(crate) fn pick_output_folder(
+pub(crate) async fn pick_output_folder(
     app: tauri::AppHandle,
     state: State<'_, Arc<AppState>>,
 ) -> Result<Option<String>, String> {
-    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
-        return Ok(None);
-    };
-    let path = picked.into_path().map_err(|error| error.to_string())?;
-    let canonical = std::fs::canonicalize(&path).map_err(|error| error.to_string())?;
-    if !canonical.is_dir() {
-        return Err("the selected output folder is not a directory".to_string());
-    }
-    state.approve_output_dir(canonical.clone());
-    Ok(Some(canonical.display().to_string()))
+    let state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|error| error.to_string())?;
+        let canonical = std::fs::canonicalize(&path).map_err(|error| error.to_string())?;
+        if !canonical.is_dir() {
+            return Err("the selected output folder is not a directory".to_string());
+        }
+        state.approve_output_dir(canonical.clone());
+        Ok(Some(canonical.display().to_string()))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

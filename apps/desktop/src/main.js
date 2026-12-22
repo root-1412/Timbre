@@ -4,7 +4,9 @@ import { toast } from "./app/dom.js";
 import { isDashboardFresh } from "./app/dashboard.js";
 import { preloadViews, renderCurrentView, setupRouter } from "./app/router.js";
 import { renderShell, checkForUpdates } from "./app/shell.js";
-import { applyAppearance, queryParam, state } from "./app/state.js";
+import { applyAppearance, initializeState, queryParam, state } from "./app/state.js";
+
+initializeState();
 
 function exposeDebug() {
   if (queryParam("debug") !== "1") return;

@@ -33,6 +33,7 @@ let activeState = null;
 let refs = null;
 let progressListening = false;
 let renderedResultKey = null;
+let runSeq = 0;
 
 function modeConfig(studio) {
   return MODES[studio?.mode] ?? MODES.clean;
@@ -43,12 +44,12 @@ function modelsFor(appState, mode) {
   return (appState.installed ?? []).filter((model) => model.task === task);
 }
 
-function resultKey(result, mode) {
+function resultKey(result) {
   if (!result) return "";
   const files = (result.files ?? [])
-    .map((file) => (typeof file === "string" ? file : `${file.label ?? ""}:${file.path ?? ""}`))
+    .map((file) => `${file.label ?? ""}:${file.path ?? ""}:${file.peak ?? ""}`)
     .join("|");
-  return `${mode}|${result.output_dir}|${result.peak ?? result.peak_clean ?? ""}|${files}`;
+  return `${result.output_dir}|${result.peak ?? ""}|${files}`;
 }
 
 function build() {
@@ -117,6 +118,7 @@ function build() {
     description,
     modeButtons,
     fileValue,
+    chooseButton,
     modelSelect,
     modelNote,
     goModels,
@@ -145,7 +147,7 @@ function updateStatus() {
 function renderResult() {
   const studio = activeState.studio;
   const config = modeConfig(studio);
-  const key = resultKey(studio.result, studio.mode);
+  const key = resultKey(studio.result);
   if (key === renderedResultKey) return;
   renderedResultKey = key;
 
@@ -171,16 +173,13 @@ function renderResult() {
         output_dir: result.output_dir,
         files: result.files ?? [],
         input_path: studio.inputPath,
-        ...(studio.mode === "clean"
-          ? { peak_clean: result.peak_clean }
-          : { peak: result.peak }),
+        peak: result.peak,
       },
     });
     toast(`Saved “${project.name}”.`, "success");
   });
 
   const files = result.files ?? [];
-  const peak = studio.mode === "clean" ? result.peak_clean : result.peak;
   refs.result.replaceChildren(
     h(
       "div",
@@ -193,8 +192,8 @@ function renderResult() {
       "div",
       { class: "stem-list" },
       ...files.map((file) => {
-        const path = typeof file === "string" ? file : file.path;
-        const label = typeof file === "string" ? baseName(path) : file.label || baseName(path);
+        const path = file.path;
+        const label = file.label || baseName(path);
         return h(
           "div",
           { class: "stem-row" },
@@ -203,7 +202,7 @@ function renderResult() {
         );
       }),
     ),
-    h("p", { class: "muted tiny" }, `Peak ${Number(peak).toFixed(3)}`),
+    h("p", { class: "muted tiny" }, `Peak ${Number(result.peak).toFixed(3)}`),
   );
 }
 
@@ -218,7 +217,9 @@ export function renderStudio() {
     const active = mode === studio.mode;
     modeButton.classList.toggle("active", active);
     modeButton.setAttribute("aria-pressed", String(active));
+    modeButton.disabled = studio.running;
   }
+  refs.chooseButton.disabled = studio.running;
 
   const installed = modelsFor(activeState, studio.mode);
   if (!installed.some((model) => model.id === studio.modelId)) {
@@ -246,7 +247,7 @@ export function renderStudio() {
 export function setStudioMode(mode) {
   if (!activeState || !MODES[mode]) return;
   const studio = activeState.studio;
-  if (studio.mode === mode) return;
+  if (studio.running || studio.mode === mode) return;
   studio.mode = mode;
   studio.modelId = null;
   studio.result = null;
@@ -272,18 +273,22 @@ export function render(container, appState) {
       appState.studio.inputName = baseName(data.input_path);
     }
     if (data.output_dir) {
-      appState.studio.result =
-        project.kind === "music"
-          ? {
-              output_dir: data.output_dir,
-              files: Array.isArray(data.files) ? data.files : [],
-              peak: Number(data.peak) || 0,
-            }
-          : {
-              output_dir: data.output_dir,
-              files: Array.isArray(data.files) ? data.files : [],
-              peak_clean: Number(data.peak_clean) || 0,
-            };
+      const files = Array.isArray(data.files)
+        ? data.files.map((file) =>
+            typeof file === "string"
+              ? { label: baseName(file), path: file, peak: 0 }
+              : {
+                  label: String(file.label ?? baseName(String(file.path ?? ""))),
+                  path: String(file.path ?? ""),
+                  peak: Number(file.peak) || 0,
+                },
+          )
+        : [];
+      appState.studio.result = {
+        output_dir: data.output_dir,
+        files,
+        peak: Number(data.peak ?? data.peak_clean) || 0,
+      };
       renderedResultKey = null;
     }
   }
@@ -321,6 +326,7 @@ export function render(container, appState) {
 }
 
 export async function pickStudioFile() {
+  if (activeState?.studio?.running) return;
   try {
     const selected = await open({
       multiple: false,
@@ -342,61 +348,93 @@ export async function pickStudioFile() {
 export async function runStudioSeparation() {
   if (!activeState) return;
   const studio = activeState.studio;
+  if (studio.running) return;
+  const mode = studio.mode;
+  const inputPath = studio.inputPath;
   const config = modeConfig(studio);
-  const installed = modelsFor(activeState, studio.mode);
+  const installed = modelsFor(activeState, mode);
   const model = installed.find((entry) => entry.id === studio.modelId);
-  const modelPath = model?.files?.[0]?.path;
 
-  if (!studio.inputPath) {
+  if (!inputPath) {
     toast("Choose an audio or video file first.", "error");
     return;
   }
-  if (!modelPath) {
+  if (!model?.files?.[0]?.path) {
     toast(`Install a ${config.modelLabel} model first.`, "error");
     return;
   }
+
+  const runId = ++runSeq;
+  const isCurrentRun = () =>
+    runId === runSeq && studio.mode === mode && studio.inputPath === inputPath;
+
+  studio.running = true;
+  studio.progress = 0;
+  studio.stage = "Preflight…";
+  studio.result = null;
+  renderedResultKey = null;
+  renderStudio();
 
   let report;
   try {
     report = await invoke("preflight_separation", {
       modelId: model.id,
-      modelPath,
-      inputPath: studio.inputPath,
+      inputPath,
     });
   } catch (error) {
+    if (runId === runSeq) {
+      studio.running = false;
+      studio.stage = "";
+      renderStudio();
+    }
     toast(String(error), "error");
+    return;
+  }
+
+  if (runId !== runSeq || !isCurrentRun()) {
+    if (runId === runSeq) {
+      studio.running = false;
+      renderStudio();
+    }
     return;
   }
 
   const issues = report?.issues ?? [];
   const blocking = issues.filter((issue) => issue.severity === "error");
   if (blocking.length) {
+    studio.running = false;
+    studio.stage = "";
+    renderStudio();
     toast(blocking.map((issue) => issue.message).join(" "), "error");
     return;
   }
   const [warning] = issues.filter((issue) => issue.severity === "warning");
   if (warning) toast(warning.message, "info");
 
-  studio.running = true;
   studio.progress = 0;
   studio.stage = "Starting…";
-  studio.result = null;
-  renderedResultKey = null;
   renderStudio();
 
   try {
-    studio.result = await invoke(config.command, {
-      modelPath,
-      inputPath: studio.inputPath,
+    const result = await invoke(config.command, {
+      modelId: model.id,
+      inputPath,
     });
-    studio.progress = 1;
-    studio.stage = "Done";
-    toast("Separation finished.");
+    if (isCurrentRun()) {
+      studio.result = result;
+      studio.progress = 1;
+      studio.stage = "Done";
+      toast("Separation finished.");
+    }
   } catch (error) {
-    studio.stage = "Failed";
-    toast(String(error), "error");
+    if (isCurrentRun()) {
+      studio.stage = "Failed";
+      toast(String(error), "error");
+    }
   } finally {
-    studio.running = false;
-    renderStudio();
+    if (runId === runSeq) {
+      studio.running = false;
+      renderStudio();
+    }
   }
 }

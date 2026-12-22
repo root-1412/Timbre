@@ -31,8 +31,6 @@ pub enum UpdateError {
     Io(#[from] std::io::Error),
     #[error("invalid version `{0}`")]
     InvalidVersion(String),
-    #[error("no update artifact for platform `{0}`")]
-    NoAsset(String),
     #[error("artifact hash mismatch: expected {expected}, got {actual}")]
     HashMismatch { expected: String, actual: String },
     #[error("artifact size mismatch: expected {expected} bytes, got {actual}")]
@@ -104,6 +102,12 @@ fn default_rollout() -> u8 {
 }
 
 impl UpdateManifest {
+    /// Parse and validate a `latest.json` document.
+    ///
+    /// # Errors
+    /// Returns [`UpdateError::Json`] when the manifest is invalid or declares a
+    /// zero `size_bytes`, and [`UpdateError::UnsupportedSchema`] when
+    /// `schema_version` is not the supported version.
     pub fn parse(json: &str) -> Result<Self, UpdateError> {
         let manifest: Self = serde_json::from_str(json)?;
         if manifest.schema_version != UPDATE_SCHEMA_VERSION {
@@ -113,6 +117,11 @@ impl UpdateManifest {
     }
 
     /// Download and parse `latest.json`.
+    ///
+    /// # Errors
+    /// Returns [`UpdateError::Http`] for request failures,
+    /// [`UpdateError::Io`] when the response body cannot be read, and any error
+    /// from [`UpdateManifest::parse`] when the body is not a valid manifest.
     pub fn fetch(url: &str) -> Result<Self, UpdateError> {
         let agent = ureq::Agent::config_builder()
             .timeout_global(Some(std::time::Duration::from_secs(20)))
@@ -127,6 +136,10 @@ impl UpdateManifest {
     }
 
     /// Is `self.version` newer than `current`?
+    ///
+    /// # Errors
+    /// Returns [`UpdateError::InvalidVersion`] when either version is not valid
+    /// semver.
     pub fn is_newer_than(&self, current: &str) -> Result<bool, UpdateError> {
         let latest = parse_version(&self.version)?;
         let current = parse_version(current)?;
@@ -144,6 +157,10 @@ pub fn update_signing_payload(sha256_hex: &str) -> Vec<u8> {
 }
 
 /// Verify an artifact's Ed25519 signature over its declared SHA-256.
+///
+/// # Errors
+/// Returns [`UpdateError::InvalidSignature`] when the signature is missing or
+/// malformed, the public key is invalid, or Ed25519 verification fails.
 pub fn verify_asset_signature(
     asset: &UpdateAsset,
     public_key_hex: &str,
@@ -194,8 +211,13 @@ pub fn verified_update_asset<'a>(
     Ok(Some(asset))
 }
 
-/// Verify a downloaded artifact against its manifest entry.
-pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
+/// Verify a downloaded artifact's size and SHA-256 against its manifest entry.
+///
+/// # Errors
+/// Returns [`UpdateError::Io`] when the artifact cannot be hashed,
+/// [`UpdateError::SizeMismatch`] when a declared `size_bytes` differs from the
+/// file length, and [`UpdateError::HashMismatch`] when the SHA-256 differs.
+pub fn verify_asset_hash(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
     if let Some(expected) = asset.size_bytes {
         let actual = path.metadata()?.len();
         if actual != expected {
@@ -215,12 +237,16 @@ pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError>
 }
 
 /// Verify both the hash/size and the signature of a downloaded artifact.
+///
+/// # Errors
+/// Returns any error from [`verify_asset_hash`] or
+/// [`verify_asset_signature`].
 pub fn verify_signed_asset(
     path: &Path,
     asset: &UpdateAsset,
     public_key_hex: &str,
 ) -> Result<(), UpdateError> {
-    verify_asset(path, asset)?;
+    verify_asset_hash(path, asset)?;
     verify_asset_signature(asset, public_key_hex)
 }
 
@@ -230,6 +256,13 @@ pub fn verify_signed_asset(
 /// The response is streamed to a sibling `.part` file so a failed or tampered
 /// download never replaces an existing artifact. An absent `size_bytes` means
 /// the manifest did not declare a size; a declared zero is rejected on load.
+///
+/// # Errors
+/// Returns [`UpdateError::TooLarge`] when the declared or streamed size exceeds
+/// `max_bytes`, [`UpdateError::Http`] for request failures,
+/// [`UpdateError::Io`] when the temporary file cannot be written,
+/// [`UpdateError::SizeMismatch`] or [`UpdateError::HashMismatch`] when the
+/// downloaded bytes fail verification, or any error from [`verify_asset_hash`].
 pub fn download_asset_with_limit(
     destination: &Path,
     asset: &UpdateAsset,
@@ -283,7 +316,7 @@ pub fn download_asset_with_limit(
             }
         }
 
-        verify_asset(&temp, asset)?;
+        verify_asset_hash(&temp, asset)?;
 
         crate::atomic::replace_file(&temp, destination)?;
         Ok(())
@@ -296,6 +329,9 @@ pub fn download_asset_with_limit(
 }
 
 /// Download `asset` to `destination` using the default 512 MB limit.
+///
+/// # Errors
+/// Returns any error from [`download_asset_with_limit`].
 pub fn download_asset(destination: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
     download_asset_with_limit(destination, asset, MAX_UPDATE_DOWNLOAD_BYTES)
 }
@@ -386,8 +422,16 @@ mod tests {
         let manifest = UpdateManifest::parse(SAMPLE).unwrap();
         assert_eq!(manifest.version, "1.2.0");
         assert_eq!(manifest.rollout, 100);
-        assert!(manifest.asset_for(&"linux-x86_64".parse().unwrap()).is_some());
-        assert!(manifest.asset_for(&"windows-x86_64".parse().unwrap()).is_none());
+        assert!(
+            manifest
+                .asset_for(&"linux-x86_64".parse().unwrap())
+                .is_some()
+        );
+        assert!(
+            manifest
+                .asset_for(&"windows-x86_64".parse().unwrap())
+                .is_none()
+        );
     }
 
     #[test]
@@ -442,21 +486,19 @@ mod tests {
             rollout: 100,
         };
         assert_eq!(
-            verified_update_asset(
-                &manifest,
-                &"linux-x86_64".parse().unwrap(),
-                &public_key_hex
-            )
-            .unwrap(),
+            verified_update_asset(&manifest, &"linux-x86_64".parse().unwrap(), &public_key_hex)
+                .unwrap(),
             Some(&asset)
         );
-        assert!(verified_update_asset(
-            &manifest,
-            &"windows-x86_64".parse().unwrap(),
-            &public_key_hex
-        )
-        .unwrap()
-        .is_none());
+        assert!(
+            verified_update_asset(
+                &manifest,
+                &"windows-x86_64".parse().unwrap(),
+                &public_key_hex
+            )
+            .unwrap()
+            .is_none()
+        );
 
         let mut tampered = asset.clone();
         tampered.sha256 = tampered.sha256.replacen('b', "c", 1);
@@ -481,7 +523,7 @@ mod tests {
             signature: None,
         };
 
-        let error = verify_asset(&path, &asset).unwrap_err();
+        let error = verify_asset_hash(&path, &asset).unwrap_err();
 
         assert!(matches!(
             error,
@@ -503,7 +545,7 @@ mod tests {
             size_bytes: Some(3),
             signature: None,
         };
-        verify_asset(&path, &asset).unwrap();
+        verify_asset_hash(&path, &asset).unwrap();
     }
 
     /// Serve one HTTP response from a local socket and return its URL.
@@ -677,10 +719,7 @@ mod tests {
 
     #[test]
     fn update_file_name_falls_back_when_the_url_has_no_usable_name() {
-        assert_eq!(
-            update_file_name("https://example.test/"),
-            "Timbre-update"
-        );
+        assert_eq!(update_file_name("https://example.test/"), "Timbre-update");
         assert_eq!(
             update_file_name("https://example.test/assets/Timbre.deb"),
             "Timbre.deb"

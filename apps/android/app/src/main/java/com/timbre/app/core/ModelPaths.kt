@@ -66,12 +66,25 @@ internal fun swapModelDirectory(
         record()
         if (hadExisting) backup.deleteRecursively()
     } catch (error: Throwable) {
-        if (backedUp) {
-            if (target.exists()) target.deleteRecursively()
-            if (backup.exists()) moveDirectory(backup, target)
-        } else if (!hadExisting && target.exists()) {
-            target.deleteRecursively()
+        val rollbackFailures = mutableListOf<Throwable>()
+        fun deleteTargetForRollback() {
+            if (target.exists() && !target.deleteRecursively()) {
+                rollbackFailures += IOException("could not remove directory $target during rollback")
+            }
         }
+        if (backedUp) {
+            deleteTargetForRollback()
+            if (backup.exists()) {
+                try {
+                    moveDirectory(backup, target)
+                } catch (rollbackError: Throwable) {
+                    rollbackFailures += rollbackError
+                }
+            }
+        } else if (!hadExisting) {
+            deleteTargetForRollback()
+        }
+        rollbackFailures.forEach { error.addSuppressed(it) }
         throw error
     }
 }

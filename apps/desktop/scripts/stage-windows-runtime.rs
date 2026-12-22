@@ -13,6 +13,12 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::SystemTime;
 
+#[path = "runtime_stage.rs"]
+#[allow(dead_code)]
+mod runtime_stage;
+
+use runtime_stage::newest_runtime_dir;
+
 fn main() {
     let mut args = env::args().skip(1);
     let profile_dir = PathBuf::from(args.next().unwrap_or_else(|| "target/release".into()));
@@ -41,7 +47,13 @@ fn stage_with_sources(
     redist_root: Option<&Path>,
     system_root: Option<&Path>,
 ) -> Result<Vec<PathBuf>, String> {
-    let build_dir = newest_build_dir(profile_dir)?;
+    let build_root = profile_dir.join("build");
+    let build_dir = newest_runtime_dir(&build_root).ok_or_else(|| {
+        format!(
+            "no CrispASR build tree found under {}; build on Windows with the MSVC toolchain first",
+            build_root.display()
+        )
+    })?;
     let mut dlls = find_runtime_dlls(&build_dir)?;
     let vcomp = find_vcomp140(redist_root, system_root)?;
     dlls.insert(
@@ -128,46 +140,6 @@ fn collect_vcomp140(dir: &Path, matches: &mut Vec<PathBuf>) {
             matches.push(path);
         }
     }
-}
-
-/// Locate the newest `CrispASR` CMake tree under `<profile>/build`.
-fn newest_build_dir(profile_dir: &Path) -> Result<PathBuf, String> {
-    let build_root = profile_dir.join("build");
-    let packages = fs::read_dir(&build_root).map_err(|error| {
-        format!(
-            "could not read Cargo build directory {}: {error}",
-            build_root.display()
-        )
-    })?;
-
-    let mut newest: Option<(SystemTime, PathBuf)> = None;
-    for package in packages.flatten() {
-        let Ok(hashes) = fs::read_dir(package.path()) else {
-            continue;
-        };
-        for hash in hashes.flatten() {
-            let candidate = hash.path().join("out").join("crispasr-build");
-            if !candidate.is_dir() {
-                continue;
-            }
-            let modified = fs::metadata(&candidate)
-                .and_then(|metadata| metadata.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH);
-            if newest
-                .as_ref()
-                .is_none_or(|(current, _)| modified > *current)
-            {
-                newest = Some((modified, candidate));
-            }
-        }
-    }
-
-    newest.map(|(_, path)| path).ok_or_else(|| {
-        format!(
-            "no CrispASR build tree found under {}; build on Windows with the MSVC toolchain first",
-            build_root.display()
-        )
-    })
 }
 
 /// Find `crispasr.dll` and every `ggml*.dll` in the build tree.
@@ -271,7 +243,7 @@ fn choose_candidate(mut paths: Vec<PathBuf>) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     struct TempDir(PathBuf);
 
@@ -296,7 +268,7 @@ mod tests {
         }
     }
 
-    fn make_build(profile: &Path, package: &str, hash: &str, age: Duration) -> PathBuf {
+    fn make_build(profile: &Path, package: &str, hash: &str) -> PathBuf {
         let build = profile
             .join("build")
             .join(package)
@@ -307,8 +279,6 @@ mod tests {
         fs::write(build.join("bin/Release/crispasr.dll"), b"crisp").unwrap();
         fs::write(build.join("bin/Release/ggml.dll"), b"ggml").unwrap();
         fs::write(build.join("bin/Release/ggml-base.dll"), b"base").unwrap();
-        let now = SystemTime::now();
-        let _ = filetime_stamp(&build, now - age);
         build
     }
 
@@ -328,17 +298,11 @@ mod tests {
         stage_with_sources(profile, Some(&redist), None)
     }
 
-    fn filetime_stamp(_path: &Path, _time: SystemTime) -> Result<(), String> {
-        // Directory mtimes cannot be set with std; test ordering by creating
-        // the trees in sequence and sleeping briefly instead.
-        Ok(())
-    }
-
     #[test]
     fn stages_nested_release_dlls_next_to_the_executable() {
         let temp = TempDir::new("stage");
         let profile = temp.0.join("target/release");
-        let build = make_build(&profile, "crispasr-sys", "hash1", Duration::ZERO);
+        let build = make_build(&profile, "crispasr-sys", "hash1");
         fs::write(build.join("bin/Release/ggml-cpu.dll"), b"cpu").unwrap();
         fs::write(build.join("bin/Release/readme.txt"), b"ignore").unwrap();
 
@@ -355,24 +319,29 @@ mod tests {
     fn selects_the_newest_crispasr_build_tree() {
         let temp = TempDir::new("newest");
         let profile = temp.0.join("target/release");
-        let old = make_build(&profile, "crispasr-sys", "old", Duration::ZERO);
-        std::thread::sleep(Duration::from_millis(20));
-        let new = make_build(&profile, "crispasr-sys", "new", Duration::ZERO);
+        let old = make_build(&profile, "crispasr-sys", "old");
+        let new = make_build(&profile, "crispasr-sys", "new");
         fs::write(old.join("bin/Release/ggml.dll"), b"old").unwrap();
         fs::write(new.join("bin/Release/ggml.dll"), b"new").unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-        // Touch the newest tree so its directory mtime is definitely latest.
-        fs::write(new.join("bin/Release/ggml-extra.dll"), b"extra").unwrap();
-        let _ = fs::metadata(&new).unwrap().modified().unwrap();
+        let modified = |path: &Path| {
+            if path == old.as_path() {
+                UNIX_EPOCH + Duration::from_secs(10)
+            } else {
+                UNIX_EPOCH + Duration::from_secs(20)
+            }
+        };
 
-        assert_eq!(newest_build_dir(&profile).unwrap(), new);
+        assert_eq!(
+            runtime_stage::newest_runtime_dir_with(&profile.join("build"), modified).unwrap(),
+            new
+        );
     }
 
     #[test]
     fn prefers_the_release_configuration_when_duplicate_names_exist() {
         let temp = TempDir::new("release");
         let profile = temp.0.join("target/release");
-        let build = make_build(&profile, "crispasr-sys", "hash", Duration::ZERO);
+        let build = make_build(&profile, "crispasr-sys", "hash");
         fs::create_dir_all(build.join("bin/Debug")).unwrap();
         fs::write(build.join("bin/Debug/ggml.dll"), b"debug").unwrap();
 
@@ -406,7 +375,7 @@ mod tests {
     fn stages_vcomp140_preferring_the_x64_msvc_redistributable() {
         let temp = TempDir::new("vcomp");
         let profile = temp.0.join("target/release");
-        make_build(&profile, "crispasr-sys", "hash", Duration::ZERO);
+        make_build(&profile, "crispasr-sys", "hash");
         let redist = temp.0.join("redist");
         make_vcomp_redist(&redist);
 

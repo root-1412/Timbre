@@ -110,6 +110,8 @@ jobs:
         run: |
           rustc -D warnings scripts/verify-linux-bundle.rs -o /tmp/verify-linux-bundle
           rustc -D warnings scripts/stage-linux-runtime.rs -o /tmp/stage-linux-runtime
+          rustc -D warnings --test scripts/verify-linux-bundle.rs -o /tmp/verify-linux-bundle-tests
+          /tmp/verify-linux-bundle-tests
           rustc -D warnings --test scripts/stage-linux-runtime.rs -o /tmp/stage-linux-runtime-tests
           /tmp/stage-linux-runtime-tests
       - name: Verify Linux bundles when present

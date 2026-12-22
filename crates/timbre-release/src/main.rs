@@ -8,7 +8,6 @@ use clap::{Args, Parser, Subcommand};
 use ed25519_dalek::{Signer, SigningKey};
 use semver::Version;
 use timbre_core::hardware::PlatformKey;
-use timbre_core::modelstore::ModelStore;
 use timbre_core::update::{UpdateAsset, UpdateManifest, update_signing_payload};
 
 const UPDATE_SIGNING_KEY_ENV: &str = "TIMBRE_UPDATE_SIGNING_KEY";
@@ -244,7 +243,7 @@ fn build_manifest_with_signing_key(
             .file_name()
             .and_then(|name| name.to_str())
             .with_context(|| format!("artifact has no UTF-8 file name: {}", path.display()))?;
-        let sha256 = ModelStore::sha256_file(&path)
+        let sha256 = timbre_core::hash::sha256_file(&path)
             .with_context(|| format!("could not hash {}", path.display()))?;
         let size_bytes = fs::metadata(&path)
             .with_context(|| format!("could not stat {}", path.display()))?
@@ -425,7 +424,9 @@ mod tests {
         assert_eq!(manifest.notes, "Desktop updates");
         assert_eq!(manifest.published_at, "2026-12-14T00:00:00Z");
         assert_eq!(manifest.rollout, 50);
-        let asset = manifest.asset_for(&"linux-x86_64".parse().unwrap()).unwrap();
+        let asset = manifest
+            .asset_for(&"linux-x86_64".parse().unwrap())
+            .unwrap();
         assert_eq!(
             asset.url,
             "https://github.com/root-1412/Timbre/releases/download/v0.2.0/Timbre_0.2.0_amd64.AppImage"

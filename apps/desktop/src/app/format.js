@@ -3,9 +3,10 @@ export function formatMb(mb) {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`;
 }
 
-export function formatMinutes(rtf) {
+export function estimateTranscriptionMinutes(rtf, clipSeconds = 240) {
   if (!rtf) return null;
-  return `${Math.max(0.1, (240 * rtf) / 60).toFixed(1)} min`;
+  if (!Number.isFinite(clipSeconds) || clipSeconds <= 0) return null;
+  return `${Math.max(0.1, (clipSeconds * rtf) / 60).toFixed(1)} min`;
 }
 
 export function modelSizeMb(model) {
