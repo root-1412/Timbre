@@ -136,9 +136,10 @@ mise exec -- cargo run -p timbre-cli -- models verify ~/Downloads/bandit-v2-mult
 mise exec -- cargo run -p timbre-cli -- models import ~/Downloads/bandit-v2-multi-int8.onnx --model bandit-v2-int8
 mise exec -- cargo run -p timbre-cli -- models list
 
-# Check GitHub Releases for an update
+# Check GitHub Releases for an update (verifies the manifest signature)
 mise exec -- cargo run -p timbre-cli -- update check \
-  --manifest https://github.com/root-1412/Timbre/releases/latest/download/latest.json
+  --manifest https://github.com/root-1412/Timbre/releases/latest/download/latest.json \
+  --public-key "$TIMBRE_UPDATE_PUBLIC_KEY"
 ```
 
 ## How the model flow works

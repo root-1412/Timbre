@@ -34,7 +34,6 @@ type StemSpectra = Vec<Vec<Vec<f32>>>;
 
 #[derive(Debug, Clone)]
 pub struct MusicSeparationOptions {
-    pub hop_seconds: f64,
     /// Cooperative cancellation flag checked before each window and during
     /// the final pass.
     pub cancel: Option<Arc<AtomicBool>>,
@@ -42,10 +41,7 @@ pub struct MusicSeparationOptions {
 
 impl Default for MusicSeparationOptions {
     fn default() -> Self {
-        Self {
-            hop_seconds: HOP_SECONDS,
-            cancel: None,
-        }
+        Self { cancel: None }
     }
 }
 
@@ -95,8 +91,8 @@ impl BsRoformerModel {
     ///
     /// # Errors
     /// Returns [`EngineError::UnsupportedSampleRate`] for non-44.1 kHz input,
-    /// [`EngineError::InvalidOptions`] for an invalid overlap, [`EngineError::InvalidAudio`]
-    /// for empty audio, [`EngineError::Cancelled`] when cancelled, and
+    /// [`EngineError::InvalidAudio`] for empty audio,
+    /// [`EngineError::Cancelled`] when cancelled, and
     /// [`EngineError::Inference`] or [`EngineError::Io`] for model and file
     /// failures.
     pub fn separate_to_files<F>(
@@ -124,12 +120,7 @@ impl BsRoformerModel {
         }
 
         let chunk_samples = (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
-        let hop_samples = (options.hop_seconds * MUSIC_SAMPLE_RATE as f64).round() as usize;
-        if hop_samples == 0 || hop_samples >= chunk_samples {
-            return Err(EngineError::InvalidOptions(
-                "music overlap must be smaller than the chunk size".into(),
-            ));
-        }
+        let hop_samples = (HOP_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
 
         let length = stereo.channels[0].len();
 

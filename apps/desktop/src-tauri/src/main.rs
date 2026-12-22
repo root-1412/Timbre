@@ -12,7 +12,10 @@ use timbre_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
 use timbre_core::catalog::Task;
 use timbre_core::modelstore::ModelStore;
 use timbre_core::recommend::{Recommendation, Recommender};
-use timbre_core::update::{download_asset, verify_asset_signature, verify_downloaded_asset};
+use timbre_core::update::{
+    download_asset, verified_update_asset, verify_asset_signature, verify_downloaded_asset,
+};
+use url::Url;
 use timbre_core::{
     current_platform_key, HardwareProfile, InstalledModel, ModelCatalog, TimbreSettings,
     UpdateAsset, UpdateManifest,
@@ -453,25 +456,65 @@ async fn import_model(
     .map_err(|error| error.to_string())?
 }
 
+const ALLOWED_UPDATE_MANIFEST_PREFIX: &str = "/root-1412/Timbre/releases/";
+
+fn validate_update_manifest_url(value: &str) -> Result<String, String> {
+    let url = Url::parse(value.trim())
+        .map_err(|error| format!("invalid update manifest URL: {error}"))?;
+    if url.scheme() != "https" {
+        return Err("the update manifest URL must use https".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("the update manifest URL must not contain credentials".to_string());
+    }
+    if url.host_str() != Some("github.com") || url.port_or_known_default() != Some(443) {
+        return Err("the update manifest URL must point at github.com over https".to_string());
+    }
+    if !url.path().starts_with(ALLOWED_UPDATE_MANIFEST_PREFIX) {
+        return Err(format!(
+            "the update manifest URL must be under https://github.com{ALLOWED_UPDATE_MANIFEST_PREFIX}"
+        ));
+    }
+    Ok(url.to_string())
+}
+
+fn validate_external_url(value: &str) -> Result<String, String> {
+    let url = Url::parse(value.trim()).map_err(|error| format!("invalid URL: {error}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err("only absolute http or https URLs are allowed".to_string());
+    }
+    if url.host_str().is_none() {
+        return Err("the URL must include a host".to_string());
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("URLs with embedded credentials are not allowed".to_string());
+    }
+    Ok(url.to_string())
+}
+
 #[tauri::command]
 async fn check_update(manifest_url: Option<String>) -> Result<UpdateCheck, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let url = manifest_url
-            .or_else(|| std::env::var("TIMBRE_UPDATE_URL").ok())
-            .unwrap_or_else(|| DEFAULT_UPDATE_URL.to_string());
+        let url = match manifest_url {
+            Some(url) => validate_update_manifest_url(&url)?,
+            None => std::env::var("TIMBRE_UPDATE_URL")
+                .ok()
+                .unwrap_or_else(|| DEFAULT_UPDATE_URL.to_string()),
+        };
         let manifest = UpdateManifest::fetch(&url).map_err(|error| error.to_string())?;
         let current = env!("CARGO_PKG_VERSION").to_string();
         let update_available = manifest
             .is_newer_than(&current)
             .map_err(|error| error.to_string())?;
         let platform = current_platform_key();
-        let asset = manifest.asset_for(&platform).cloned();
-        if update_available {
-            if let Some(asset) = asset.as_ref() {
-                let key = update_public_key()?;
-                verify_asset_signature(asset, key).map_err(|error| error.to_string())?;
-            }
-        }
+        let asset = if manifest.asset_for(&platform).is_some() {
+            let key = update_public_key()?;
+            let asset = verified_update_asset(&manifest, &platform, key)
+                .map_err(|error| error.to_string())?;
+            asset.cloned()
+        } else {
+            None
+        };
         Ok(UpdateCheck {
             current,
             latest: manifest.version.clone(),
@@ -699,6 +742,25 @@ fn is_allowed_output_root(path: &Path, approved: &HashSet<PathBuf>) -> bool {
         .any(|root| path_is_within(&canonical, root))
 }
 
+/// The file manager may only open Timbre-generated output folders.
+fn is_allowed_open_path(
+    path: &Path,
+    approved: &HashSet<PathBuf>,
+    data_root: &Path,
+) -> bool {
+    let Some(canonical) = std::fs::canonicalize(path).ok() else {
+        return false;
+    };
+    if !canonical.is_absolute() {
+        return false;
+    }
+    let is_app_output = ["separations", "music-separations"]
+        .iter()
+        .filter_map(|subdir| std::fs::canonicalize(data_root.join(subdir)).ok())
+        .any(|root| path_is_within(&canonical, &root));
+    is_app_output || approved.iter().any(|root| path_is_within(&canonical, root))
+}
+
 fn validate_output_root(value: &str, approved: &HashSet<PathBuf>) -> Result<PathBuf, String> {
     let root = PathBuf::from(value);
     if !root.is_absolute() {
@@ -874,10 +936,7 @@ async fn run_music_separation(
 
         let mut model = BsRoformerModel::load(Path::new(&model_path), threads)
             .map_err(|error| error.to_string())?;
-        let options = MusicSeparationOptions {
-            cancel: None,
-            ..MusicSeparationOptions::default()
-        };
+        let options = MusicSeparationOptions::default();
         let output_paths = [
             output_dir.join("drums.wav"),
             output_dir.join("bass.wav"),
@@ -1160,8 +1219,20 @@ fn export_transcript(path: String, contents: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_path(path: String) -> Result<(), String> {
-    open::that(path).map_err(|error| error.to_string())
+fn open_path(state: State<'_, Arc<AppState>>, path: String) -> Result<(), String> {
+    let target = PathBuf::from(&path);
+    if !target.is_absolute() {
+        return Err("the path to open must be absolute".to_string());
+    }
+    let approved = state.approved_output_dirs();
+    if !is_allowed_open_path(&target, &approved, &app_data_root()) {
+        return Err(
+            "refusing to open a path outside Timbre output folders or folders chosen in Settings"
+                .to_string(),
+        );
+    }
+    let target = std::fs::canonicalize(&target).map_err(|error| error.to_string())?;
+    open::that(target).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1172,6 +1243,7 @@ fn remove_model(id: String) -> Result<(), String> {
 
 #[tauri::command]
 fn open_download_page(url: String) -> Result<(), String> {
+    let url = validate_external_url(&url)?;
     open::that(url).map_err(|error| error.to_string())
 }
 
@@ -1293,6 +1365,79 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_path_only_allows_timbre_outputs_and_approved_folders() {
+        let data_root = scratch_dir("open-data");
+        let separation = data_root.join("separations").join("run-1");
+        let models = data_root.join("models");
+        std::fs::create_dir_all(&separation).unwrap();
+        std::fs::create_dir_all(&models).unwrap();
+
+        let external = scratch_dir("open-external");
+        let external_run = external.join("run-1");
+        std::fs::create_dir_all(&external_run).unwrap();
+        let mut approved = HashSet::new();
+
+        assert!(is_allowed_open_path(&separation, &approved, &data_root));
+        assert!(!is_allowed_open_path(&models, &approved, &data_root));
+        assert!(!is_allowed_open_path(&external_run, &approved, &data_root));
+        assert!(!is_allowed_open_path(Path::new("relative"), &approved, &data_root));
+        assert!(!is_allowed_open_path(
+            &data_root.join("missing"),
+            &approved,
+            &data_root
+        ));
+
+        approved.insert(std::fs::canonicalize(&external).unwrap());
+        assert!(is_allowed_open_path(&external_run, &approved, &data_root));
+
+        let _ = std::fs::remove_dir_all(&data_root);
+        let _ = std::fs::remove_dir_all(&external);
+    }
+
+    #[test]
+    fn external_links_require_absolute_http_or_https_urls() {
+        assert_eq!(
+            validate_external_url("https://huggingface.co/example/model").unwrap(),
+            "https://huggingface.co/example/model"
+        );
+        assert!(validate_external_url("http://example.test/page").is_ok());
+        for rejected in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "example.test/page",
+            "https://user:secret@example.test/",
+        ] {
+            assert!(
+                validate_external_url(rejected).is_err(),
+                "`{rejected}` should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn update_manifest_links_must_target_this_repository_release() {
+        assert!(validate_update_manifest_url(DEFAULT_UPDATE_URL).is_ok());
+        assert!(validate_update_manifest_url(
+            "https://github.com/root-1412/Timbre/releases/download/v1.0.0/latest.json"
+        )
+        .is_ok());
+        for rejected in [
+            "http://github.com/root-1412/Timbre/releases/latest/download/latest.json",
+            "https://example.test/root-1412/Timbre/releases/latest/download/latest.json",
+            "https://github.com/other/repo/releases/latest/download/latest.json",
+            "https://user@github.com/root-1412/Timbre/releases/latest/download/latest.json",
+            "https://github.com:8443/root-1412/Timbre/releases/latest/download/latest.json",
+            "https://github.com/root-1412/Timbre/archive/main.zip",
+            "not a url",
+        ] {
+            assert!(
+                validate_update_manifest_url(rejected).is_err(),
+                "`{rejected}` should be rejected"
+            );
+        }
     }
 
     #[test]

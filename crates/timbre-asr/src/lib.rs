@@ -105,6 +105,7 @@ impl TranscribeModel {
     ///
     /// `threads` is the worker thread count of the underlying session.
     pub fn load(path: &Path, threads: usize) -> Result<Self> {
+        let threads = clamp_thread_count(threads);
         Ok(Self {
             session: open_session(path, threads)?,
             threads,
@@ -164,11 +165,15 @@ impl TranscribeModel {
     }
 }
 
+fn clamp_thread_count(threads: usize) -> usize {
+    threads.clamp(1, i32::MAX as usize)
+}
+
 fn open_session(path: &Path, threads: usize) -> Result<crispasr::Session> {
     let model_path = path
         .to_str()
         .ok_or_else(|| anyhow!("model path is not valid UTF-8: {}", path.display()))?;
-    let threads = threads.clamp(1, i32::MAX as usize) as i32;
+    let threads = threads as i32;
     crispasr::Session::open_with_backend(model_path, BACKEND, threads).map_err(|error| {
         anyhow!(
             "could not open the transcription model {}: {error}",
@@ -309,6 +314,13 @@ fn format_timestamp(seconds: f64, separator: char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thread_count_is_clamped_once_for_session_and_reporting() {
+        assert_eq!(clamp_thread_count(0), 1);
+        assert_eq!(clamp_thread_count(4), 4);
+        assert_eq!(clamp_thread_count(usize::MAX), i32::MAX as usize);
+    }
 
     #[test]
     fn builds_srt_with_arabic_text() {

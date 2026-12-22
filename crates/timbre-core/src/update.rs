@@ -160,6 +160,26 @@ pub fn verify_asset_signature(
         .map_err(|error| UpdateError::InvalidSignature(error.to_string()))
 }
 
+/// Return the platform's update asset after verifying its manifest signature.
+///
+/// Returns `Ok(None)` when the manifest publishes no artifact for `platform_key`.
+/// Callers must treat an absent signature as invalid through this helper.
+///
+/// # Errors
+/// Returns [`UpdateError::InvalidSignature`] when the key, signature, or
+/// declared SHA-256 payload fails Ed25519 verification.
+pub fn verified_update_asset<'a>(
+    manifest: &'a UpdateManifest,
+    platform_key: &str,
+    public_key_hex: &str,
+) -> Result<Option<&'a UpdateAsset>, UpdateError> {
+    let Some(asset) = manifest.asset_for(platform_key) else {
+        return Ok(None);
+    };
+    verify_asset_signature(asset, public_key_hex)?;
+    Ok(Some(asset))
+}
+
 /// Verify a downloaded artifact against its manifest entry.
 pub fn verify_asset(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
     if let Some(expected) = asset.size_bytes.filter(|size| *size > 0) {
@@ -333,6 +353,22 @@ mod tests {
         };
 
         verify_asset_signature(&asset, &public_key_hex).unwrap();
+
+        let manifest = UpdateManifest {
+            schema_version: UPDATE_SCHEMA_VERSION,
+            version: "1.0.0".into(),
+            notes: String::new(),
+            published_at: String::new(),
+            platforms: BTreeMap::from([("linux-x86_64".to_string(), asset.clone())]),
+            rollout: 100,
+        };
+        assert_eq!(
+            verified_update_asset(&manifest, "linux-x86_64", &public_key_hex).unwrap(),
+            Some(&asset)
+        );
+        assert!(verified_update_asset(&manifest, "windows-x86_64", &public_key_hex)
+            .unwrap()
+            .is_none());
 
         let mut tampered = asset.clone();
         tampered.sha256 = tampered.sha256.replacen('b', "c", 1);

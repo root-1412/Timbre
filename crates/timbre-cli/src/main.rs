@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 use std::str::FromStr;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use clap::{Parser, Subcommand};
 use timbre_core::catalog::Task;
 use timbre_core::modelstore::ModelStore;
 use timbre_core::recommend::{Recommendation, Recommender};
-use timbre_core::update::{UpdateManifest, verify_asset};
+use timbre_core::update::{UpdateManifest, verified_update_asset, verify_asset};
 use timbre_core::{HardwareProfile, ModelCatalog, ModelEntry, current_platform_key};
 use timbre_engine::{SeparationOptions, separate_file};
 
@@ -115,14 +115,29 @@ enum UpdateCommand {
         current: Option<String>,
         #[arg(long)]
         platform: Option<String>,
+        /// Ed25519 public key (hex) for verifying the manifest signature.
+        /// Defaults to the build-time TIMBRE_UPDATE_PUBLIC_KEY.
+        #[arg(long)]
+        public_key: Option<String>,
         #[arg(long)]
         json: bool,
     },
-    /// Verify a downloaded artifact against an expected SHA-256.
+    /// Verify a downloaded artifact against a manifest (hash and signature)
+    /// or an expected SHA-256 (hash only).
     Verify {
         path: PathBuf,
+        /// Verify against this manifest's asset for --platform (or this device).
         #[arg(long)]
-        sha256: String,
+        manifest: Option<String>,
+        /// Platform key used with --manifest (defaults to this device).
+        #[arg(long)]
+        platform: Option<String>,
+        /// Ed25519 public key (hex); defaults to the build-time TIMBRE_UPDATE_PUBLIC_KEY.
+        #[arg(long)]
+        public_key: Option<String>,
+        /// Check only the SHA-256 hash when no manifest is supplied.
+        #[arg(long, conflicts_with = "manifest")]
+        sha256: Option<String>,
     },
 }
 
@@ -351,12 +366,25 @@ fn models(command: ModelsCommand) -> Result<()> {
     }
 }
 
+fn resolve_update_public_key(flag: Option<String>) -> Result<String> {
+    flag
+        .or_else(|| option_env!("TIMBRE_UPDATE_PUBLIC_KEY").map(str::to_string))
+        .map(|key| key.trim().to_string())
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| {
+            anyhow!(
+                "update verification requires --public-key or TIMBRE_UPDATE_PUBLIC_KEY at build time"
+            )
+        })
+}
+
 fn update(command: UpdateCommand) -> Result<()> {
     match command {
         UpdateCommand::Check {
             manifest,
             current,
             platform,
+            public_key,
             json,
         } => {
             let manifest = UpdateManifest::fetch(&manifest)
@@ -369,7 +397,9 @@ fn update(command: UpdateCommand) -> Result<()> {
                     manifest.version
                 )
             })?;
-            let asset = manifest.asset_for(&platform);
+            let public_key = resolve_update_public_key(public_key)?;
+            let asset = verified_update_asset(&manifest, &platform, &public_key)
+                .with_context(|| format!("could not verify manifest for platform {platform}"))?;
 
             if json {
                 let payload = serde_json::json!({
@@ -407,7 +437,37 @@ fn update(command: UpdateCommand) -> Result<()> {
             }
             Ok(())
         }
-        UpdateCommand::Verify { path, sha256 } => {
+        UpdateCommand::Verify {
+            path,
+            manifest,
+            platform,
+            public_key,
+            sha256,
+        } => {
+            if let Some(manifest_url) = manifest {
+                let manifest = UpdateManifest::fetch(&manifest_url)
+                    .with_context(|| format!("could not fetch {manifest_url}"))?;
+                let platform = platform.unwrap_or_else(current_platform_key);
+                let public_key = resolve_update_public_key(public_key)?;
+                let asset = verified_update_asset(&manifest, &platform, &public_key)
+                    .with_context(|| {
+                        format!("could not verify manifest for platform {platform}")
+                    })?
+                    .ok_or_else(|| {
+                        anyhow!("manifest publishes no artifact for platform `{platform}`")
+                    })?;
+                verify_asset(&path, asset)
+                    .with_context(|| format!("could not verify {}", path.display()))?;
+                println!(
+                    "{} matches the manifest SHA-256 and signature",
+                    path.display()
+                );
+                return Ok(());
+            }
+
+            let Some(sha256) = sha256 else {
+                return Err(anyhow!("pass --manifest or --sha256"));
+            };
             let asset = timbre_core::UpdateAsset {
                 url: String::new(),
                 sha256,

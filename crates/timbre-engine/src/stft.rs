@@ -1,9 +1,11 @@
 //! STFT / iSTFT matching the Bandit v2 PyTorch export contract.
 //!
 //! 48 kHz, `n_fft = 2048`, `hop = 512`, periodic Hann window, `center=True`
-//! reflect padding. The transform is orthonormal (forward and inverse both
-//! scale by `1/sqrt(N)`), and [`Stft::model_scale`] converts it to the tensor
-//! the ONNX model was exported with.
+//! reflect padding. [`Stft::new`] creates an orthonormal transform (forward
+//! and inverse both scale by `1/sqrt(N)`), while [`Stft::new_unnormalized`]
+//! matches `torch.stft(..., normalized=false)`. [`Stft::model_scale`]
+//! converts a normalized spectrum to the tensor the ONNX model was exported
+//! with.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -102,13 +104,19 @@ impl Stft {
         self.n_fft
     }
 
-    /// Multiply the orthonormal spectrum by this before feeding the model.
+    /// Multiply the spectrum by this before feeding a model.
+    ///
+    /// For normalized plans this converts the orthonormal spectrum to the
+    /// model's input scale; unnormalized plans already return `1.0`.
     pub fn model_scale(&self) -> f32 {
         self.model_scale
     }
 
-    /// Compute the orthonormal STFT of `x`. `x` should be at least `n_fft`
-    /// samples long (the pipeline pads short chunks).
+    /// Compute the STFT of `x` using the plan's configured transform scaling.
+    ///
+    /// [`Stft::new`] applies `1/sqrt(N)`; [`Stft::new_unnormalized`] leaves
+    /// the forward transform unscaled. `x` should be at least `n_fft` samples
+    /// long (the pipeline pads short chunks).
     ///
     /// # Panics
     /// Panics if `x.len()` is smaller than `self.n_fft` (and, through the
@@ -260,10 +268,14 @@ impl Stft {
 }
 
 /// Raised-cosine fade used to stitch overlapping chunks.
+///
+/// Fade lengths longer than the window are clamped to `n`.
 pub fn fade_window(n: usize, fade_in: usize, fade_out: usize) -> Vec<f32> {
+    let fade_in = fade_in.min(n);
+    let fade_out = fade_out.min(n);
     let mut window = vec![1f32; n];
     if fade_in > 0 {
-        for (i, slot) in window.iter_mut().enumerate().take(fade_in.min(n)) {
+        for (i, slot) in window.iter_mut().enumerate().take(fade_in) {
             let t = if fade_in == 1 {
                 0.0
             } else {
@@ -273,7 +285,7 @@ pub fn fade_window(n: usize, fade_in: usize, fade_out: usize) -> Vec<f32> {
         }
     }
     if fade_out > 0 {
-        for i in 0..fade_out.min(n) {
+        for i in 0..fade_out {
             let t = if fade_out == 1 {
                 0.0
             } else {
@@ -341,6 +353,13 @@ mod tests {
         assert!(fade[0] < 0.01);
         assert!(fade[50] > 0.99);
         assert!(fade[99] < 0.01);
+    }
+
+    #[test]
+    fn fade_window_clamps_fades_longer_than_the_window() {
+        assert_eq!(fade_window(10, 100, 100), fade_window(10, 10, 10));
+        assert_eq!(fade_window(10, 0, 25).len(), 10);
+        assert!(fade_window(0, 5, 5).is_empty());
     }
 
     #[test]

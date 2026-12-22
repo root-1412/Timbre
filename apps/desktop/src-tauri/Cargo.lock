@@ -4100,6 +4100,7 @@ dependencies = [
  "timbre-asr",
  "timbre-core",
  "timbre-engine",
+ "url",
 ]
 
 [[package]]
