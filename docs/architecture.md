@@ -62,17 +62,17 @@ desktop crate depends on it by path.
 
 | Module | Responsibility |
 |---|---|
-| `paths` | App-data and temp directory layout |
+| `store::paths` | App-data and temp directory layout |
 | `hardware` | Probe CPU/RAM/disk/features locally |
-| `cache` | Own decoded-audio cache paths and pruning |
+| `media::cache` | Own decoded-audio cache paths and pruning |
 | `media` | Decode input media through the external FFmpeg executable |
 | `catalog` | Parse and query the model catalog |
-| `recommend` | Rank models for a device and task |
-| `modelstore` | SHA-256 verify, import, list, remove models |
+| `catalog::recommend` | Rank models for a device and task |
+| `store::modelstore` | SHA-256 verify, import, list, remove models |
 | `update` | Parse update manifests, compare versions, verify artifacts |
-| `hash` | Shared SHA-256 file hashing |
-| `preflight` | Cheap resource checks before long jobs |
-| `settings` | Persisted desktop settings with typed errors |
+| `store::hash` | Shared SHA-256 file hashing |
+| `catalog::preflight` | Cheap resource checks before long jobs |
+| `store::settings` | Persisted desktop settings with typed errors |
 
 ### Engine modules
 
@@ -131,7 +131,9 @@ UI: "Recommended for this device"           │
 
 Models that do not fit are shown as **Not recommended** with the reason
 (“needs at least 5 GB RAM”, “not available for android-arm64”) instead of being
-silently hidden.
+silently hidden. Tasks without a runtime owner are marked `available: false`
+in the catalog (`denoise`, `text-prompt-separation`) and are excluded from
+default recommendations by `Task::ACTIONABLE`.
 
 ## Engines
 
@@ -139,9 +141,9 @@ silently hidden.
 |---|---|---|---|
 | Clean Media | ONNX | `ort` (ONNX Runtime) in `timbre-engine::bandit` | shipped (CLI, desktop Studio, Mixer) |
 | Music 4-stem | ONNX | `ort` (ONNX Runtime) in `timbre-engine::bs_roformer` | shipped (CLI, desktop Studio) |
-| Denoise | Native | DeepFilterNet `libDF` (Rust) | cataloged model, runtime integration pending |
+| Denoise | Native | DeepFilterNet `libDF` (Rust) | planned (`available: false`) |
 | Transcription | Cohere (GGUF) | CrispASR (`cohere_v2` backend) in `timbre-asr` | shipped (desktop Transcribe) |
-| Text-prompt isolation | GGUF | audio.cpp (sidecar process) | planned |
+| Text-prompt isolation | GGUF | audio.cpp (sidecar process) | planned (`available: false`) |
 
 ### Transcription path
 

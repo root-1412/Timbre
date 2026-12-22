@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use timbre_core::settings::TimbreSettings;
+use timbre_core::store::settings::TimbreSettings;
 
 fn path_is_within(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(root)
@@ -18,8 +18,8 @@ fn is_allowed_output_root(path: &Path, approved: &HashSet<PathBuf>) -> bool {
         return false;
     }
     for root in [
-        timbre_core::paths::app_data_root_or_temp(),
-        timbre_core::paths::app_temp_root(),
+        timbre_core::store::paths::app_data_root_or_temp(),
+        timbre_core::store::paths::app_temp_root(),
     ] {
         if std::fs::canonicalize(root)
             .ok()
@@ -168,7 +168,7 @@ pub(crate) fn new_separation_run_dir(
         .filter(|value| !value.is_empty())
     {
         Some(value) => validate_output_root(value, approved)?,
-        None => timbre_core::paths::app_data_root_or_temp().join(default_subdir),
+        None => timbre_core::store::paths::app_data_root_or_temp().join(default_subdir),
     };
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -178,7 +178,7 @@ pub(crate) fn new_separation_run_dir(
 }
 
 pub(crate) fn cache_audio_dir() -> PathBuf {
-    timbre_core::cache::decoded_audio_dir(&timbre_core::paths::app_data_root_or_temp())
+    timbre_core::media::cache::decoded_audio_dir(&timbre_core::store::paths::app_data_root_or_temp())
 }
 
 #[cfg(test)]

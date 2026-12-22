@@ -10,7 +10,18 @@ data class ModelCatalog(
     @SerialName("schema_version") val schemaVersion: Int = 1,
     @SerialName("updated_at") val updatedAt: String = "",
     val models: List<ModelEntry> = emptyList(),
-)
+) {
+    fun find(id: String): ModelEntry? = models.firstOrNull { it.id == id }
+
+    fun forTask(task: String): List<ModelEntry> = models.filter { it.task == task }
+
+    fun actionableForTask(task: String): List<ModelEntry> =
+        forTask(task).filter { it.isActionable }
+
+    /** Actionable tasks present in the catalog, in catalog order. */
+    fun tasks(): List<String> =
+        models.filter { it.isActionable }.map { it.task }.distinct()
+}
 
 @Serializable
 data class ModelEntry(
@@ -19,6 +30,7 @@ data class ModelEntry(
     val version: String = "",
     val task: String,
     val engine: String,
+    val available: Boolean = true,
     val description: String = "",
     val homepage: String = "",
     @SerialName("download_page") val downloadPage: String,
@@ -31,6 +43,7 @@ data class ModelEntry(
 ) {
     val totalSizeBytes: Long get() = files.sumOf { it.sizeBytes }
     val totalSizeMb: Long get() = totalSizeBytes / (1024 * 1024)
+    val isActionable: Boolean get() = available && Tasks.isActionable(task)
 }
 
 @Serializable
@@ -61,6 +74,15 @@ object Tasks {
         "text-prompt-separation",
     )
 
+    /** Tasks with a runtime implementation in this build. */
+    val actionable = listOf(
+        "clean-media",
+        "music-4stem",
+        "transcription",
+    )
+
+    fun isActionable(task: String): Boolean = task in actionable
+
     fun title(task: String): String = when (task) {
         "clean-media" -> "Clean Media"
         "music-4stem" -> "Music Stems"
@@ -80,15 +102,45 @@ object Tasks {
     }
 }
 
+private val knownTasks = setOf(
+    "clean-media",
+    "music-4stem",
+    "denoise",
+    "transcription",
+    "text-prompt-separation",
+)
+private val knownEngines = setOf("onnx", "gguf", "native", "cohere")
+private val knownCpuFeatures = setOf("avx2", "avx512f", "fma", "neon")
+
 object CatalogLoader {
+    const val SUPPORTED_SCHEMA_VERSION = 1
+
     private val json = Json { ignoreUnknownKeys = true }
 
     fun decode(text: String): ModelCatalog {
         val catalog = json.decodeFromString<ModelCatalog>(text)
-        require(catalog.schemaVersion == 1) {
+        require(catalog.schemaVersion in 0..SUPPORTED_SCHEMA_VERSION) {
             "unsupported catalog schema_version ${catalog.schemaVersion}"
         }
         require(catalog.models.isNotEmpty()) { "model catalog is empty" }
+        for (model in catalog.models) {
+            require(model.task in knownTasks) {
+                "unknown task `${model.task}` (try clean-media, music-4stem, denoise, transcription, text-prompt-separation)"
+            }
+            require(model.engine in knownEngines) {
+                "unknown engine `${model.engine}` (try onnx, gguf, native, cohere)"
+            }
+            for (feature in model.requirements.cpuFeatures) {
+                require(feature in knownCpuFeatures) {
+                    "unknown CPU feature `$feature` (try avx2, avx512f, fma, neon)"
+                }
+            }
+            for (platform in model.requirements.platforms) {
+                require(normalizePlatformKey(platform) != null) {
+                    "invalid platform key `$platform`"
+                }
+            }
+        }
         return catalog
     }
 

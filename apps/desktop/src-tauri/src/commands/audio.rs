@@ -4,11 +4,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
-use timbre_core::cache::decode_audio_to_cache;
 use timbre_core::catalog::Task;
+use timbre_core::media::cache::decode_audio_to_cache;
 use timbre_core::media::{command_available, ffmpeg_executable, probe_duration, TemporaryAudio};
-use timbre_core::paths::app_data_root_or_temp;
-use timbre_core::settings::TimbreSettings;
+use timbre_core::store::paths::app_data_root_or_temp;
+use timbre_core::store::settings::TimbreSettings;
 use timbre_engine::bs_roformer::{MusicSeparationOptions, MUSIC_SAMPLE_RATE};
 use timbre_engine::edit::{render_edit as engine_render_edit, EditOptions};
 use timbre_engine::mix::MixInput;
@@ -24,7 +24,7 @@ use crate::state::AppState;
 #[derive(Serialize)]
 pub(crate) struct PreflightReport {
     ok: bool,
-    issues: Vec<timbre_core::preflight::PreflightIssue>,
+    issues: Vec<timbre_core::catalog::preflight::PreflightIssue>,
 }
 
 #[derive(Serialize)]
@@ -83,6 +83,28 @@ fn emit_progress_throttled(
     }
 }
 
+/// Required disk workspace and RAM for a separation task and duration.
+fn preflight_requirements(
+    task: Task,
+    min_ram_mb: u64,
+    min_free_disk_mb: u64,
+    duration_secs: f64,
+) -> (u64, u64) {
+    use timbre_core::catalog::preflight;
+    let (workspace, required_ram_mb) = if task == Task::Music4Stem {
+        (
+            preflight::music_separation_workspace_mb(duration_secs),
+            min_ram_mb.max(preflight::music_separation_ram_mb(duration_secs)),
+        )
+    } else {
+        (
+            preflight::separation_workspace_mb(duration_secs),
+            min_ram_mb.max(preflight::clean_separation_ram_mb(duration_secs)),
+        )
+    };
+    (workspace.max(min_free_disk_mb), required_ram_mb)
+}
+
 /// Fail in a second instead of ten minutes into a separation.
 #[tauri::command]
 pub(crate) async fn preflight_separation(
@@ -90,7 +112,7 @@ pub(crate) async fn preflight_separation(
     model_id: String,
     input_path: String,
 ) -> Result<PreflightReport, String> {
-    use timbre_core::preflight::{self, PreflightInput, PreflightIssue, Severity};
+    use timbre_core::catalog::preflight::{self, PreflightInput, PreflightIssue, Severity};
 
     let state = Arc::clone(state.inner());
     tauri::async_runtime::spawn_blocking(move || {
@@ -128,25 +150,14 @@ pub(crate) async fn preflight_separation(
 
         let hardware = state.hardware();
         let duration_secs = duration.unwrap_or(0.0);
-        let (workspace, required_ram_mb) = if entry.task == Task::Music4Stem {
-            (
-                preflight::music_separation_workspace_mb(duration_secs),
-                entry
-                    .requirements
-                    .min_ram_mb
-                    .max(preflight::music_separation_ram_mb(duration_secs)),
-            )
-        } else {
-            (
-                preflight::separation_workspace_mb(duration_secs),
-                entry
-                    .requirements
-                    .min_ram_mb
-                    .max(preflight::clean_separation_ram_mb(duration_secs)),
-            )
-        };
+        let (required_disk_mb, required_ram_mb) = preflight_requirements(
+            entry.task,
+            entry.requirements.min_ram_mb,
+            entry.requirements.min_free_disk_mb,
+            duration_secs,
+        );
         issues.extend(preflight::check(PreflightInput {
-            required_disk_mb: workspace.max(entry.requirements.min_free_disk_mb),
+            required_disk_mb,
             free_disk_mb: hardware.free_disk_mb,
             required_ram_mb,
             available_ram_mb: hardware.available_ram_mb,
@@ -308,7 +319,7 @@ pub(crate) async fn decode_to_cached_wav(path: String) -> Result<String, String>
             &path,
             SEPARATION_SAMPLE_RATE,
             2,
-            timbre_core::cache::MAX_DECODED_AUDIO_FILES,
+            timbre_core::media::cache::MAX_DECODED_AUDIO_FILES,
         )
         .map_err(|error| error.to_string())?;
         Ok(output.display().to_string())
@@ -426,6 +437,22 @@ mod tests {
 
     fn approved_dir(dir: &Path) -> HashSet<PathBuf> {
         HashSet::from([std::fs::canonicalize(dir).unwrap()])
+    }
+
+    #[test]
+    fn preflight_requirements_scale_ram_for_clean_and_music_separations() {
+        let (clean_disk, clean_ram) = preflight_requirements(Task::CleanMedia, 2_560, 128, 600.0);
+        assert_eq!(clean_disk, 512 + (600.0 * 1.92f64).ceil() as u64);
+        assert_eq!(clean_ram, 2_822);
+
+        let (music_disk, music_ram) = preflight_requirements(Task::Music4Stem, 256, 256, 600.0);
+        assert_eq!(music_disk, 512 + (600.0 * 2.5f64).ceil() as u64);
+        assert_eq!(music_ram, 752);
+        let (_, floor_ram) = preflight_requirements(Task::Music4Stem, 4_096, 256, 600.0);
+        assert_eq!(floor_ram, 4_096);
+
+        let (_, long_clean_ram) = preflight_requirements(Task::CleanMedia, 2_560, 128, 36_000.0);
+        assert!(long_clean_ram > 4_096);
     }
 
     #[test]

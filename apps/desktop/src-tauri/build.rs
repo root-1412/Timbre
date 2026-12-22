@@ -24,16 +24,33 @@ fn main() {
 #[cfg(target_os = "linux")]
 fn profile_dir() -> Option<PathBuf> {
     let profile = std::env::var("PROFILE").ok()?;
-    std::env::var_os("OUT_DIR")
-        .map(PathBuf::from)
-        .and_then(|out_dir| {
-            out_dir
-                .ancestors()
-                .find(|path| {
-                    path.file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name == profile)
-                })
-                .map(Path::to_path_buf)
+    let out_dir = std::env::var_os("OUT_DIR")?;
+    profile_dir_from(&profile, Path::new(&out_dir))
+}
+
+#[cfg(target_os = "linux")]
+fn profile_dir_from(profile: &str, out_dir: &Path) -> Option<PathBuf> {
+    out_dir
+        .ancestors()
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name == profile)
         })
+        .map(Path::to_path_buf)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_dir_finds_the_profile_ancestor() {
+        let out_dir = Path::new("/tmp/target/debug/build/app/out");
+        assert_eq!(
+            profile_dir_from("debug", out_dir),
+            Some(PathBuf::from("/tmp/target/debug"))
+        );
+        assert_eq!(profile_dir_from("release", out_dir), None);
+    }
 }

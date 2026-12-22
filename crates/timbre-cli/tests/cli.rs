@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use timbre_core::hash::sha256_file;
+use timbre_core::store::hash::sha256_file;
 
 const BIN: &str = env!("CARGO_BIN_EXE_timbre-cli");
 
@@ -90,6 +90,38 @@ fn catalog_json_can_be_filtered_by_task() {
 
     let invalid = assert_failure(run(&["catalog", "--json", "--task", "not-a-task"]));
     assert!(invalid.contains("unknown task"), "{invalid}");
+
+    let planned = assert_success(run(&["catalog", "--json", "--task", "denoise"]));
+    let planned_models: Vec<serde_json::Value> = serde_json::from_str(&planned).unwrap();
+    assert!(!planned_models.is_empty());
+    assert!(
+        planned_models
+            .iter()
+            .all(|model| model["available"] == serde_json::Value::Bool(false))
+    );
+}
+
+#[test]
+fn doctor_rejects_planned_tasks_without_a_runtime_owner() {
+    let failed = assert_failure(run(&["doctor", "--json", "--task", "denoise"]));
+    assert!(failed.contains("not available in this build"), "{failed}");
+    let failed = assert_failure(run(&[
+        "doctor",
+        "--json",
+        "--task",
+        "text-prompt-separation",
+    ]));
+    assert!(failed.contains("not available in this build"), "{failed}");
+
+    let stdout = assert_success(run(&["doctor", "--json"]));
+    let payload: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let tasks: Vec<&str> = payload["recommendations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["task"].as_str().unwrap())
+        .collect();
+    assert_eq!(tasks, vec!["clean-media", "music-4stem", "transcription"]);
 }
 
 #[test]

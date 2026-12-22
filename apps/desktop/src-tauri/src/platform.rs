@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Make `asset://` audio work in an installed build.
 ///
@@ -8,19 +8,21 @@ use std::path::PathBuf;
 /// deb builds ship the plugin in the Tauri resource directory
 /// (`/usr/lib/Timbre/gstreamer-1.0`); AppImage builds with
 /// `bundleMediaFramework` place it in `/usr/lib/gstreamer-1.0`.
-pub(crate) fn setup_asset_media_plugin() {
+fn plugin_candidates(
+    home: Option<PathBuf>,
+    appdir: Option<PathBuf>,
+    exe_dir: Option<PathBuf>,
+) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = home {
         candidates.push(
-            PathBuf::from(home)
-                .join(".local")
+            home.join(".local")
                 .join("lib")
                 .join("Timbre")
                 .join("gstreamer-1.0"),
         );
     }
-    if let Some(appdir) = std::env::var_os("APPDIR") {
-        let appdir = PathBuf::from(appdir);
+    if let Some(appdir) = appdir {
         candidates.push(
             appdir
                 .join("usr")
@@ -30,19 +32,27 @@ pub(crate) fn setup_asset_media_plugin() {
         );
         candidates.push(appdir.join("usr").join("lib").join("gstreamer-1.0"));
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("gstreamer-1.0"));
-            candidates.push(
-                dir.join("..")
-                    .join("lib")
-                    .join("Timbre")
-                    .join("gstreamer-1.0"),
-            );
-            candidates.push(dir.join("..").join("lib").join("gstreamer-1.0"));
-        }
+    if let Some(dir) = exe_dir {
+        candidates.push(dir.join("gstreamer-1.0"));
+        candidates.push(
+            dir.join("..")
+                .join("lib")
+                .join("Timbre")
+                .join("gstreamer-1.0"),
+        );
+        candidates.push(dir.join("..").join("lib").join("gstreamer-1.0"));
     }
     candidates.push(PathBuf::from("/usr/lib/Timbre").join("gstreamer-1.0"));
+    candidates
+}
+
+pub(crate) fn setup_asset_media_plugin() {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let appdir = std::env::var_os("APPDIR").map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let candidates = plugin_candidates(home, appdir, exe_dir);
 
     let Some(plugin_dir) = candidates.into_iter().find(|path| path.is_dir()) else {
         return;
@@ -57,5 +67,33 @@ pub(crate) fn setup_asset_media_plugin() {
     }
     if std::env::var_os("WEBKIT_GST_ALLOWED_URI_PROTOCOLS").is_none() {
         std::env::set_var("WEBKIT_GST_ALLOWED_URI_PROTOCOLS", "asset");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_candidates_follow_home_appdir_exe_and_system_order() {
+        assert_eq!(
+            plugin_candidates(None, None, None),
+            vec![PathBuf::from("/usr/lib/Timbre/gstreamer-1.0")]
+        );
+        let candidates = plugin_candidates(
+            Some(PathBuf::from("/home/user")),
+            Some(PathBuf::from("/app")),
+            Some(PathBuf::from("/opt/timbre/bin")),
+        );
+        assert_eq!(
+            candidates.first().unwrap(),
+            &PathBuf::from("/home/user/.local/lib/Timbre/gstreamer-1.0")
+        );
+        assert!(candidates.contains(&PathBuf::from("/app/usr/lib/Timbre/gstreamer-1.0")));
+        assert!(candidates.contains(&PathBuf::from("/opt/timbre/bin/gstreamer-1.0")));
+        assert_eq!(
+            candidates.last().unwrap(),
+            &PathBuf::from("/usr/lib/Timbre/gstreamer-1.0")
+        );
     }
 }

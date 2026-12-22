@@ -34,3 +34,17 @@ pub(crate) fn load_session(
         })?;
     Ok((session, threads))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_session_reports_a_missing_model_path() {
+        let error = load_session("Test", Path::new("/definitely/missing-timbre.onnx"), 0)
+            .expect_err("a missing model path should fail");
+        let message = error.to_string();
+        assert!(message.contains("could not load Test model"), "{message}");
+        assert!(message.contains("missing-timbre.onnx"), "{message}");
+    }
+}

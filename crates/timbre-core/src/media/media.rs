@@ -248,7 +248,7 @@ impl TemporaryAudio {
     /// Returns [`MediaError::Finalize`] when the move fails; the temporary
     /// file is still removed on drop.
     pub fn persist(self, destination: &Path) -> Result<(), MediaError> {
-        crate::atomic::replace_file(&self.path, destination).map_err(|source| {
+        crate::store::atomic::replace_file(&self.path, destination).map_err(|source| {
             MediaError::Finalize {
                 path: destination.display().to_string(),
                 source,

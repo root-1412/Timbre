@@ -103,7 +103,7 @@ pub(crate) async fn open_path(state: State<'_, Arc<AppState>>, path: String) -> 
         if !is_allowed_open_path(
             &target,
             &approved,
-            &timbre_core::paths::app_data_root_or_temp(),
+            &timbre_core::store::paths::app_data_root_or_temp(),
         ) {
             return Err(
                 "refusing to open a path outside Timbre output folders or folders chosen in Settings"

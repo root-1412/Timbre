@@ -59,8 +59,11 @@ impl Recommender {
         hardware: &HardwareProfile,
         task: Task,
     ) -> Vec<Recommendation> {
+        if !task.is_actionable() {
+            return Vec::new();
+        }
         let mut recommendations: Vec<Recommendation> = catalog
-            .for_task(task)
+            .actionable_for_task(task)
             .map(|model| evaluate_model(model, hardware))
             .collect();
 
@@ -307,16 +310,23 @@ mod tests {
     }
 
     #[test]
-    fn rejects_sam_large_on_8gb() {
+    fn planned_tasks_are_excluded_from_default_recommendations() {
         let catalog = ModelCatalog::builtin().unwrap();
-        let results =
-            Recommender::evaluate(&catalog, &device(8192, 6000), Task::TextPromptSeparation);
-        let large = results
-            .iter()
-            .find(|recommendation| recommendation.model.id == "sam-audio-large-q8")
-            .expect("SAM large is in the catalog");
-        assert_eq!(large.verdict, Verdict::NotRecommended);
-        assert!(!large.reasons.is_empty());
+        assert_eq!(
+            catalog.tasks(),
+            vec![Task::CleanMedia, Task::Music4Stem, Task::Transcription]
+        );
+        assert!(catalog.actionable_for_task(Task::Denoise).next().is_none());
+        assert!(
+            catalog
+                .actionable_for_task(Task::TextPromptSeparation)
+                .next()
+                .is_none()
+        );
+        assert!(
+            Recommender::evaluate(&catalog, &device(8192, 6000), Task::TextPromptSeparation)
+                .is_empty()
+        );
     }
 
     #[test]

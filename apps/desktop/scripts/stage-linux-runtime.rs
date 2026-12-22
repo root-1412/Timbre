@@ -26,6 +26,10 @@ fn run() -> Result<(), String> {
         .nth(1)
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("target/release"));
+    run_with(profile_dir)
+}
+
+fn run_with(profile_dir: PathBuf) -> Result<(), String> {
     fs::create_dir_all(&profile_dir)
         .map_err(|error| format!("could not create {}: {error}", profile_dir.display()))?;
 
@@ -67,4 +71,24 @@ fn run() -> Result<(), String> {
         profile_dir.display()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_profile_reports_a_missing_build_tree() {
+        let directory = std::env::temp_dir().join(format!(
+            "timbre-stage-linux-runtime-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&directory);
+        fs::create_dir_all(&directory).unwrap();
+
+        let error = run_with(directory.clone()).unwrap_err();
+        assert!(error.contains("no CrispASR build tree"), "{error}");
+        assert!(directory.is_dir());
+        let _ = fs::remove_dir_all(&directory);
+    }
 }

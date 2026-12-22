@@ -2,10 +2,10 @@ use std::sync::Arc;
 
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
+use timbre_core::catalog::recommend::Recommender;
 use timbre_core::catalog::{ModelCatalog, Task};
 use timbre_core::hardware::HardwareProfile;
-use timbre_core::recommend::Recommender;
-use timbre_core::settings::TimbreSettings;
+use timbre_core::store::settings::TimbreSettings;
 
 use crate::paths::validate_output_root;
 use crate::state::{AppState, TaskRecommendations};
@@ -44,7 +44,16 @@ pub(crate) fn recommend_models(
     let hardware = state.hardware();
 
     let tasks = match task {
-        Some(value) => vec![value.parse::<Task>().map_err(|error| error.to_string())?],
+        Some(value) => {
+            let task = value.parse::<Task>().map_err(|error| error.to_string())?;
+            if !task.is_actionable() {
+                return Err(format!(
+                    "task `{}` is not available in this build",
+                    task.slug()
+                ));
+            }
+            vec![task]
+        }
         None => catalog.tasks(),
     };
 

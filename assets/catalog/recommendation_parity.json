@@ -1,0 +1,292 @@
+{
+  "cases": [
+    {
+      "name": "recommends clean media on android arm64",
+      "task": "clean-media",
+      "hardware": {
+        "os": "android",
+        "arch": "arm64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 6000,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": false,
+          "avx512f": false,
+          "fma": false,
+          "neon": true
+        }
+      },
+      "expected": [
+        {
+          "model_id": "bandit-v2-int8",
+          "verdict": "recommended",
+          "score": 14.5,
+          "reasons": [
+            "fits: 38 MB download, from 2560 MB RAM",
+            "about 6.0 min for a 4-minute file",
+            "stems: dialogue, music, effects, clean"
+          ],
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "name": "recommends music on 8 GB linux",
+      "task": "music-4stem",
+      "hardware": {
+        "os": "Linux",
+        "arch": "AMD64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 6000,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": true,
+          "avx512f": false,
+          "fma": true,
+          "neon": false
+        }
+      },
+      "expected": [
+        {
+          "model_id": "bs-roformer-4stem-onnx",
+          "verdict": "recommended",
+          "score": 13.0,
+          "reasons": [
+            "fits: 256 MB download, from 4096 MB RAM",
+            "about 32.0 min for a 4-minute file",
+            "stems: drums, bass, other, vocals"
+          ],
+          "warnings": [
+            "close other apps first: 6000 MB free, 6144 MB recommended",
+            "slow on this class of CPU (about 8.0x real time)"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "recommends transcription with best quality tie",
+      "task": "transcription",
+      "hardware": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 6000,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": true,
+          "avx512f": false,
+          "fma": true,
+          "neon": false
+        }
+      },
+      "expected": [
+        {
+          "model_id": "cohere-transcribe-2-nano-q8",
+          "verdict": "recommended",
+          "score": 16.5,
+          "reasons": [
+            "fits: 481 MB download, from 2048 MB RAM",
+            "about 1.4 min for a 4-minute file",
+            "stems: text"
+          ],
+          "warnings": []
+        },
+        {
+          "model_id": "cohere-transcribe-2-q5",
+          "verdict": "best-quality",
+          "score": 14.25,
+          "reasons": [
+            "fits: 1447 MB download, from 4096 MB RAM",
+            "about 3.2 min for a 4-minute file",
+            "stems: text"
+          ],
+          "warnings": [
+            "close other apps first: 6000 MB free, 8192 MB recommended"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rejects low RAM transcription model",
+      "task": "transcription",
+      "hardware": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 3072,
+        "available_ram_mb": 1500,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": true,
+        "cpu_features": {
+          "avx2": true,
+          "avx512f": false,
+          "fma": true,
+          "neon": false
+        }
+      },
+      "expected": [
+        {
+          "model_id": "cohere-transcribe-2-nano-q8",
+          "verdict": "recommended",
+          "score": 14.75,
+          "reasons": [
+            "fits: 481 MB download, from 2048 MB RAM",
+            "about 1.4 min for a 4-minute file",
+            "stems: text"
+          ],
+          "warnings": [
+            "close other apps first: 1500 MB free, 4096 MB recommended"
+          ]
+        },
+        {
+          "model_id": "cohere-transcribe-2-q5",
+          "verdict": "not-recommended",
+          "score": 0.0,
+          "reasons": [
+            "needs at least 4096 MB RAM (this device has 3072)"
+          ],
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "name": "unsupported platform lists supported platforms",
+      "task": "music-4stem",
+      "hardware": {
+        "os": "Android",
+        "arch": "aarch64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 6000,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": false,
+          "avx512f": false,
+          "fma": false,
+          "neon": true
+        }
+      },
+      "expected": [
+        {
+          "model_id": "bs-roformer-4stem-onnx",
+          "verdict": "not-recommended",
+          "score": 0.0,
+          "reasons": [
+            "not available for android-arm64 (supported: windows-x86_64, linux-x86_64)"
+          ],
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "name": "warns when CPU lacks avx2",
+      "task": "music-4stem",
+      "hardware": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 7000,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": false,
+          "avx512f": false,
+          "fma": true,
+          "neon": false
+        }
+      },
+      "expected": [
+        {
+          "model_id": "bs-roformer-4stem-onnx",
+          "verdict": "recommended",
+          "score": 13.0,
+          "reasons": [
+            "fits: 256 MB download, from 4096 MB RAM",
+            "about 32.0 min for a 4-minute file",
+            "stems: drums, bass, other, vocals"
+          ],
+          "warnings": [
+            "CPU lacks avx2; inference will be slower",
+            "slow on this class of CPU (about 8.0x real time)"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "unknown disk still recommends clean media",
+      "task": "clean-media",
+      "hardware": {
+        "os": "android",
+        "arch": "arm64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 6000,
+        "free_disk_mb": null,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": false,
+          "avx512f": false,
+          "fma": false,
+          "neon": true
+        }
+      },
+      "expected": [
+        {
+          "model_id": "bandit-v2-int8",
+          "verdict": "recommended",
+          "score": 14.5,
+          "reasons": [
+            "fits: 38 MB download, from 2560 MB RAM",
+            "about 6.0 min for a 4-minute file",
+            "stems: dialogue, music, effects, clean"
+          ],
+          "warnings": []
+        }
+      ]
+    },
+    {
+      "name": "non actionable task returns empty",
+      "task": "text-prompt-separation",
+      "hardware": {
+        "os": "linux",
+        "arch": "x86_64",
+        "cpu_brand": "test cpu",
+        "physical_cores": 4,
+        "logical_cores": 8,
+        "total_ram_mb": 8192,
+        "available_ram_mb": 6000,
+        "free_disk_mb": 50000,
+        "is_low_ram_device": false,
+        "cpu_features": {
+          "avx2": true,
+          "avx512f": false,
+          "fma": true,
+          "neon": false
+        }
+      },
+      "expected": []
+    }
+  ]
+}

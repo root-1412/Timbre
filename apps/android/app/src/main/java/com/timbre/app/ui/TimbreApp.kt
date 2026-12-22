@@ -240,7 +240,10 @@ private fun DeviceCard(hardware: HardwareProfile?) {
                 "${formatMb(hardware.totalRamMb)} total · ${formatMb(hardware.availableRamMb)} free",
             )
             StatRow("Cores", "${hardware.logicalCores} logical")
-            StatRow("Disk", "${formatMb(hardware.freeDiskMb)} free")
+            StatRow(
+                "Disk",
+                hardware.freeDiskMb?.let { "${formatMb(it)} free" } ?: "disk space unknown",
+            )
             StatRow("Features", if (hardware.neon) "NEON" else "baseline")
             if (hardware.isLowRamDevice) {
                 Text(

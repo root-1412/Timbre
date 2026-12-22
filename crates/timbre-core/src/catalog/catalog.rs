@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::hardware::{CpuFeature, PlatformKey};
 
 /// The bundled catalog. Replace this file on release to add new models.
-pub const BUILTIN_CATALOG: &str = include_str!("../../../assets/catalog/models.json");
+pub const BUILTIN_CATALOG: &str = include_str!("../../../../assets/catalog/models.json");
 
 /// A task the app can perform with a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -40,6 +40,14 @@ impl Task {
         Task::Transcription,
         Task::TextPromptSeparation,
     ];
+
+    /// Tasks with a runtime implementation in this build. Planned catalog
+    /// entries keep their metadata but are not offered as actionable work.
+    pub const ACTIONABLE: [Task; 3] = [Task::CleanMedia, Task::Music4Stem, Task::Transcription];
+
+    pub fn is_actionable(self) -> bool {
+        Self::ACTIONABLE.contains(&self)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -186,6 +194,11 @@ pub struct ModelEntry {
     pub version: String,
     pub task: Task,
     pub engine: Engine,
+    /// Whether this build has a runtime path that can execute the model.
+    /// Planned catalog entries stay visible in raw metadata but are excluded
+    /// from recommendations and default task lists.
+    #[serde(default = "default_available")]
+    pub available: bool,
     pub description: String,
     #[serde(default)]
     pub homepage: String,
@@ -202,7 +215,15 @@ pub struct ModelEntry {
     pub tags: Vec<String>,
 }
 
+fn default_available() -> bool {
+    true
+}
+
 impl ModelEntry {
+    pub fn is_actionable(&self) -> bool {
+        self.available && self.task.is_actionable()
+    }
+
     pub fn total_size_bytes(&self) -> u64 {
         self.files.iter().map(|file| file.size_bytes).sum()
     }
@@ -285,10 +306,16 @@ impl ModelCatalog {
         self.models.iter().filter(move |model| model.task == task)
     }
 
+    /// Models for `task` that this build can actually execute.
+    pub fn actionable_for_task(&self, task: Task) -> impl Iterator<Item = &ModelEntry> {
+        self.for_task(task).filter(|model| model.is_actionable())
+    }
+
+    /// Actionable tasks present in the catalog, in catalog order.
     pub fn tasks(&self) -> Vec<Task> {
         let mut tasks = Vec::new();
         for model in &self.models {
-            if !tasks.contains(&model.task) {
+            if model.is_actionable() && !tasks.contains(&model.task) {
                 tasks.push(model.task);
             }
         }
@@ -321,6 +348,26 @@ mod tests {
         let nano = catalog.find("cohere-transcribe-2-nano-q8").unwrap();
         assert_eq!(nano.engine, Engine::Cohere);
         assert_eq!(nano.task, Task::Transcription);
+        assert!(nano.available);
+    }
+
+    #[test]
+    fn planned_capabilities_are_marked_unavailable_and_not_default_actionable() {
+        let catalog = ModelCatalog::builtin().unwrap();
+        for id in ["deepfilternet3", "sam-audio-small-q8", "sam-audio-large-q8"] {
+            let model = catalog.find(id).expect("planned model stays in metadata");
+            assert!(!model.available, "{id} should be marked unavailable");
+            assert!(!model.is_actionable(), "{id} should not be actionable");
+        }
+        assert_eq!(
+            catalog.tasks(),
+            vec![Task::CleanMedia, Task::Music4Stem, Task::Transcription]
+        );
+        assert_eq!(catalog.for_task(Task::Denoise).count(), 1);
+        assert_eq!(catalog.actionable_for_task(Task::Denoise).count(), 0);
+        assert_eq!(Task::ACTIONABLE.len(), 3);
+        assert!(Task::CleanMedia.is_actionable());
+        assert!(!Task::Denoise.is_actionable());
     }
 
     #[test]

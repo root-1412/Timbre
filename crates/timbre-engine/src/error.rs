@@ -87,3 +87,32 @@ where
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn context_wraps_the_source_and_displays_both_parts() {
+        let result: std::result::Result<(), std::io::Error> = Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "missing file",
+        ));
+        let error = result.context("reading model").unwrap_err();
+
+        assert!(matches!(error, EngineError::Context { .. }));
+        assert_eq!(error.to_string(), "reading model: missing file");
+        assert!(std::error::Error::source(&error).is_some());
+    }
+
+    #[test]
+    fn sample_rate_mismatch_names_both_rates() {
+        let error = EngineError::SampleRateMismatch {
+            expected: 48_000,
+            actual: 44_100,
+        };
+        let message = error.to_string();
+        assert!(message.contains("48000"), "{message}");
+        assert!(message.contains("44100"), "{message}");
+    }
+}

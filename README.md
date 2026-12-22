@@ -36,7 +36,8 @@ from the root workspace and has its own lockfile.
 (`timbre-engine`) running Bandit v2 and BS-RoFormer through ONNX Runtime, the
 standalone CrispASR transcription wrapper (`timbre-asr`), and the release
 helper (`timbre-release`). DeepFilterNet and SAM Audio runtimes are still
-pending; their catalog entries and contracts ship with the core. The old
+pending; their catalog entries stay in the data with `available: false` and
+are hidden from default recommendations until a runtime ships. The old
 Kotlin app is **not** a runtime dependency; it is only a source of feature
 contracts and proven audio math.
 

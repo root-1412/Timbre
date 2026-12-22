@@ -58,7 +58,7 @@ impl Default for TimbreSettings {
 
 impl TimbreSettings {
     pub fn default_path() -> PathBuf {
-        crate::paths::app_data_root_or_temp().join("settings.json")
+        crate::store::paths::app_data_root_or_temp().join("settings.json")
     }
 
     /// Load settings from the default path, distinguishing missing files from
@@ -119,7 +119,7 @@ impl TimbreSettings {
                 path: path.to_path_buf(),
                 source,
             })?;
-        crate::atomic::write_file_atomic(path, json).map_err(|source| SettingsError::Write {
+        crate::store::atomic::write_file_atomic(path, json).map_err(|source| SettingsError::Write {
             path: path.to_path_buf(),
             source,
         })

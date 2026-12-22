@@ -3,10 +3,10 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
+use timbre_core::catalog::recommend::{Recommendation, Recommender};
 use timbre_core::catalog::{ModelCatalog, ModelEntry, Task};
 use timbre_core::hardware::HardwareProfile;
-use timbre_core::modelstore::{InstalledModel, ModelStore};
-use timbre_core::recommend::{Recommendation, Recommender};
+use timbre_core::store::modelstore::{InstalledModel, ModelStore};
 
 #[derive(Serialize)]
 pub(crate) struct TaskRecommendations {

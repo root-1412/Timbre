@@ -12,8 +12,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use tauri::Manager;
-use timbre_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
-use timbre_core::settings::TimbreSettings;
+use timbre_core::media::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
+use timbre_core::store::settings::TimbreSettings;
 
 use crate::commands::app::{
     app_version, get_catalog, get_dashboard, get_settings, pick_output_folder, probe_hardware,

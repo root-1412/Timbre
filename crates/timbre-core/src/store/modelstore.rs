@@ -164,7 +164,7 @@ fn path_io(operation: &'static str, path: &Path, source: io::Error) -> ModelStor
 }
 
 fn hash_file(path: &Path) -> Result<String, ModelStoreError> {
-    crate::hash::sha256_file(path).map_err(|source| path_io("hash", path, source))
+    crate::store::hash::sha256_file(path).map_err(|source| path_io("hash", path, source))
 }
 
 /// The app-owned directory that holds verified models.
@@ -184,7 +184,7 @@ impl ModelStore {
     /// Returns [`ModelStoreError::NoDataDir`] when no per-user data directory
     /// can be resolved.
     pub fn default_store() -> Result<Self, ModelStoreError> {
-        let base = crate::paths::app_data_root().ok_or(ModelStoreError::NoDataDir)?;
+        let base = crate::store::paths::app_data_root().ok_or(ModelStoreError::NoDataDir)?;
         Ok(ModelStore::open(base))
     }
 
@@ -477,7 +477,7 @@ impl ModelStore {
                 source,
             }
         })?;
-        crate::atomic::write_file_atomic(&path, json)
+        crate::store::atomic::write_file_atomic(&path, json)
             .map_err(|source| ModelStoreError::IndexWrite { path, source })?;
         Ok(())
     }
@@ -699,6 +699,7 @@ mod tests {
             version: "1.0.0".into(),
             task: Task::Denoise,
             engine: Engine::Native,
+            available: true,
             description: "test".into(),
             homepage: String::new(),
             download_page: String::new(),

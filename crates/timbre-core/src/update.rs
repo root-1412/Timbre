@@ -225,7 +225,7 @@ pub fn verify_asset_hash(path: &Path, asset: &UpdateAsset) -> Result<(), UpdateE
         }
     }
 
-    let actual = crate::hash::sha256_file(path)?;
+    let actual = crate::store::hash::sha256_file(path)?;
     if actual.eq_ignore_ascii_case(&asset.sha256) {
         Ok(())
     } else {
@@ -318,7 +318,7 @@ pub fn download_asset_with_limit(
 
         verify_asset_hash(&temp, asset)?;
 
-        crate::atomic::replace_file(&temp, destination)?;
+        crate::store::atomic::replace_file(&temp, destination)?;
         Ok(())
     })();
 
@@ -381,7 +381,7 @@ pub fn update_download_path(
     if !is_safe_version_segment(version) {
         return Err(UpdateError::InvalidVersion(version.to_string()));
     }
-    let base = root.unwrap_or_else(crate::paths::app_data_root_or_temp);
+    let base = root.unwrap_or_else(crate::store::paths::app_data_root_or_temp);
     Ok(base
         .join("updates")
         .join(version)

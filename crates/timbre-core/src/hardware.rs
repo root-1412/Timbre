@@ -292,7 +292,7 @@ pub fn current_platform_key() -> PlatformKey {
 }
 
 fn free_disk_mb() -> Option<u64> {
-    let app_dir = crate::paths::app_data_root_or_temp();
+    let app_dir = crate::store::paths::app_data_root_or_temp();
     let probe = if app_dir.exists() {
         app_dir
     } else {

@@ -38,3 +38,28 @@ pub(crate) fn write_file_atomic(destination: &Path, contents: impl AsRef<[u8]>) 
     fs::write(&temporary, contents.as_ref())?;
     replace_file(&temporary, destination)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temp_sibling_appends_the_suffix() {
+        assert_eq!(
+            temp_sibling(Path::new("/tmp/model.bin"), "tmp"),
+            PathBuf::from("/tmp/model.bin.tmp")
+        );
+    }
+
+    #[test]
+    fn write_file_atomic_creates_parents_and_replaces_contents() {
+        let directory = tempfile::tempdir().unwrap();
+        let destination = directory.path().join("nested").join("settings.json");
+
+        write_file_atomic(&destination, b"first").unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"first");
+        write_file_atomic(&destination, b"second").unwrap();
+        assert_eq!(fs::read(&destination).unwrap(), b"second");
+        assert!(!temp_sibling(&destination, "tmp").exists());
+    }
+}

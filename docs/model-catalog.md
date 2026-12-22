@@ -18,6 +18,7 @@ adds the repository `assets/` directory as an asset source set.
       "version": "1.0.0",
       "task": "clean-media",
       "engine": "onnx",
+      "available": true,
       "description": "What it does, in one or two sentences.",
       "homepage": "https://…",
       "download_page": "https://…",
@@ -53,6 +54,7 @@ adds the repository `assets/` directory as an asset source set.
 |---|---|
 | `task` | `clean-media`, `music-4stem`, `denoise`, `transcription`, `text-prompt-separation` |
 | `engine` | `onnx`, `gguf`, `native`, `cohere` |
+| `available` | Whether this build has a runtime path for the entry (default `true`); planned entries use `false` and are excluded from default recommendations |
 | `download_page` | Page opened by **Open install page** |
 | `files` | Every file required for the model; hashes are mandatory |
 | `requirements.platforms` | Platform keys, or `["any"]` |
@@ -66,15 +68,20 @@ adds the repository `assets/` directory as an asset source set.
 
 ## Current entries
 
-| ID | Task | Engine | Size | License | Min RAM | Est. RTF |
-|---|---|---|---:|---|---:|---:|
-| `bandit-v2-int8` | clean-media | ONNX | 38 MB | CC BY-SA 4.0 | 2.5 GB | 1.5 |
-| `bs-roformer-4stem-onnx` | music-4stem | ONNX | 257 MB | MIT | 4 GB | 8.0 |
-| `cohere-transcribe-2-nano-q8` | transcription | cohere | 481 MB | Apache-2.0 | 2 GB | 0.35 |
-| `cohere-transcribe-2-q5` | transcription | cohere | 1.4 GB | Apache-2.0 | 4 GB | 0.8 |
-| `deepfilternet3` | denoise | native | 7 MB | MIT OR Apache-2.0 | 512 MB | 0.1 |
-| `sam-audio-small-q8` | text-prompt-separation | GGUF | 2.2 GB | SAM License | 6 GB | 5.2 |
-| `sam-audio-large-q8` | text-prompt-separation | GGUF | 4.7 GB | SAM License | 12 GB | 14.7 |
+| ID | Task | Engine | Size | License | Min RAM | Est. RTF | Status |
+|---|---|---|---:|---|---:|---:|---|
+| `bandit-v2-int8` | clean-media | ONNX | 38 MB | CC BY-SA 4.0 | 2.5 GB | 1.5 | available |
+| `bs-roformer-4stem-onnx` | music-4stem | ONNX | 257 MB | MIT | 4 GB | 8.0 | available |
+| `cohere-transcribe-2-nano-q8` | transcription | cohere | 481 MB | Apache-2.0 | 2 GB | 0.35 | available |
+| `cohere-transcribe-2-q5` | transcription | cohere | 1.4 GB | Apache-2.0 | 4 GB | 0.8 | available |
+| `deepfilternet3` | denoise | native | 7 MB | MIT OR Apache-2.0 | 512 MB | 0.1 | planned (`available: false`) |
+| `sam-audio-small-q8` | text-prompt-separation | GGUF | 2.2 GB | SAM License | 6 GB | 5.2 | planned (`available: false`) |
+| `sam-audio-large-q8` | text-prompt-separation | GGUF | 4.7 GB | SAM License | 12 GB | 14.7 | planned (`available: false`) |
+
+Task availability owned by the core (`Task::ACTIONABLE`): only actionable,
+available entries appear in recommendations and default `doctor` / `models
+recommend` output. Planned entries remain in raw catalog metadata so future
+builds can enable them without changing the schema.
 
 ### Transcription models
 
