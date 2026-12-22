@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -281,6 +281,62 @@ pub fn download_asset(destination: &Path, asset: &UpdateAsset) -> Result<(), Upd
     download_asset_with_limit(destination, asset, MAX_UPDATE_DOWNLOAD_BYTES)
 }
 
+/// Derive a safe local file name from an update artifact URL.
+///
+/// Falls back to `Timbre-update` when the URL has no usable file name.
+pub fn update_file_name(url: &str) -> String {
+    let trimmed = url.split(['?', '#']).next().unwrap_or(url);
+    let last = trimmed.rsplit('/').next().unwrap_or("");
+    let cleaned: String = last
+        .chars()
+        .filter(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+        })
+        .collect();
+    if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
+        "Timbre-update".to_string()
+    } else {
+        cleaned
+    }
+}
+
+/// Whether `version` is safe to use as a single path segment.
+pub fn is_safe_version_segment(version: &str) -> bool {
+    !version.is_empty()
+        && version != "."
+        && version != ".."
+        && version.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '_')
+        })
+}
+
+/// Choose the local download path for an update artifact.
+///
+/// `root` overrides the platform data directory (defaults to
+/// `<data_dir>/Timbre`) and exists mainly for tests.
+///
+/// # Errors
+/// Returns [`UpdateError::InvalidVersion`] when `version` is not a safe path
+/// segment.
+pub fn update_download_path(
+    version: &str,
+    url: &str,
+    root: Option<PathBuf>,
+) -> Result<PathBuf, UpdateError> {
+    if !is_safe_version_segment(version) {
+        return Err(UpdateError::InvalidVersion(version.to_string()));
+    }
+    let base = root.unwrap_or_else(|| {
+        dirs::data_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("Timbre")
+    });
+    Ok(base
+        .join("updates")
+        .join(version)
+        .join(update_file_name(url)))
+}
+
 fn parse_version(value: &str) -> Result<semver::Version, UpdateError> {
     let trimmed = value.trim().trim_start_matches('v');
     semver::Version::parse(trimmed).map_err(|_| UpdateError::InvalidVersion(value.to_string()))
@@ -547,5 +603,53 @@ mod tests {
 
         assert!(matches!(error, UpdateError::Http(_)));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn update_download_path_uses_a_safe_version_and_file_name() {
+        let root = tempfile::tempdir().unwrap();
+        let path = update_download_path(
+            "0.2.0",
+            "https://example.test/releases/download/v0.2.0/Timbre-0.2.0.AppImage?token=abc",
+            Some(root.path().to_path_buf()),
+        )
+        .expect("the path should be accepted");
+
+        assert_eq!(
+            path,
+            root.path()
+                .join("updates")
+                .join("0.2.0")
+                .join("Timbre-0.2.0.AppImage")
+        );
+    }
+
+    #[test]
+    fn update_download_path_rejects_traversal_versions() {
+        let root = tempfile::tempdir().unwrap();
+        for version in ["../etc", "0.2/0", "", ".."] {
+            let error = update_download_path(
+                version,
+                "https://example.test/update.bin",
+                Some(root.path().to_path_buf()),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(error, UpdateError::InvalidVersion(_)),
+                "version `{version}` should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn update_file_name_falls_back_when_the_url_has_no_usable_name() {
+        assert_eq!(
+            update_file_name("https://example.test/"),
+            "Timbre-update"
+        );
+        assert_eq!(
+            update_file_name("https://example.test/assets/Timbre.deb"),
+            "Timbre.deb"
+        );
     }
 }

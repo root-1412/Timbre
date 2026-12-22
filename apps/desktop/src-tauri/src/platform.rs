@@ -1,0 +1,61 @@
+use std::path::PathBuf;
+
+/// Make `asset://` audio work in an installed build.
+///
+/// Tauri's asset protocol is served by a GStreamer plugin. A `--no-bundle`
+/// binary is not marked as packaged, so Tauri never adds the plugin directory
+/// to `GST_PLUGIN_PATH`; WebKit then shows every stem as "Error". Bundled
+/// deb builds ship the plugin in the Tauri resource directory
+/// (`/usr/lib/Timbre/gstreamer-1.0`); AppImage builds with
+/// `bundleMediaFramework` place it in `/usr/lib/gstreamer-1.0`.
+pub(crate) fn setup_asset_media_plugin() {
+    let mut candidates = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        candidates.push(
+            PathBuf::from(home)
+                .join(".local")
+                .join("lib")
+                .join("Timbre")
+                .join("gstreamer-1.0"),
+        );
+    }
+    if let Some(appdir) = std::env::var_os("APPDIR") {
+        let appdir = PathBuf::from(appdir);
+        candidates.push(
+            appdir
+                .join("usr")
+                .join("lib")
+                .join("Timbre")
+                .join("gstreamer-1.0"),
+        );
+        candidates.push(appdir.join("usr").join("lib").join("gstreamer-1.0"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("gstreamer-1.0"));
+            candidates.push(
+                dir.join("..")
+                    .join("lib")
+                    .join("Timbre")
+                    .join("gstreamer-1.0"),
+            );
+            candidates.push(dir.join("..").join("lib").join("gstreamer-1.0"));
+        }
+    }
+    candidates.push(PathBuf::from("/usr/lib/Timbre").join("gstreamer-1.0"));
+
+    let Some(plugin_dir) = candidates.into_iter().find(|path| path.is_dir()) else {
+        return;
+    };
+
+    let mut paths = vec![plugin_dir];
+    if let Some(existing) = std::env::var_os("GST_PLUGIN_PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        std::env::set_var("GST_PLUGIN_PATH", joined);
+    }
+    if std::env::var_os("WEBKIT_GST_ALLOWED_URI_PROTOCOLS").is_none() {
+        std::env::set_var("WEBKIT_GST_ALLOWED_URI_PROTOCOLS", "asset");
+    }
+}
