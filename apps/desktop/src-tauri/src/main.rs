@@ -1,11 +1,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
 use timbre_core::cache::{prune_audio_cache, MAX_DECODED_AUDIO_FILES};
 use timbre_core::catalog::Task;
 use timbre_core::modelstore::ModelStore;
@@ -36,9 +38,24 @@ struct DashboardPayload {
 #[derive(Default)]
 struct AppState {
     catalog: OnceLock<Result<ModelCatalog, String>>,
+    approved_output_dirs: Mutex<HashSet<PathBuf>>,
 }
 
 impl AppState {
+    fn approve_output_dir(&self, path: PathBuf) {
+        self.approved_output_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(path);
+    }
+
+    fn approved_output_dirs(&self) -> HashSet<PathBuf> {
+        self.approved_output_dirs
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
     /// Probe on every call. The frontend throttles dashboard refreshes, and a
     /// cached profile would keep free disk and available RAM stale for the
     /// lifetime of the window.
@@ -337,7 +354,7 @@ fn recommend_models(
     let hardware = state.hardware();
 
     let tasks = match task {
-        Some(value) => vec![value.parse::<Task>()?],
+        Some(value) => vec![value.parse::<Task>().map_err(|error| error.to_string())?],
         None => catalog.tasks(),
     };
 
@@ -358,7 +375,7 @@ fn list_installed_models() -> Result<Vec<InstalledModel>, String> {
 
 #[tauri::command]
 fn get_settings() -> TimbreSettings {
-    TimbreSettings::load()
+    TimbreSettings::load().unwrap_or_default()
 }
 
 #[tauri::command]
@@ -367,8 +384,38 @@ fn app_version() -> String {
 }
 
 #[tauri::command]
-fn save_settings(settings: TimbreSettings) -> Result<(), String> {
+fn save_settings(
+    mut settings: TimbreSettings,
+    state: State<'_, Arc<AppState>>,
+) -> Result<(), String> {
+    if settings
+        .output_dir
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        settings.output_dir = None;
+    }
+    if let Some(output_dir) = settings.output_dir.as_deref() {
+        validate_output_root(output_dir, &state.approved_output_dirs())?;
+    }
     settings.save().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn pick_output_folder(
+    app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
+) -> Result<Option<String>, String> {
+    let Some(picked) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|error| error.to_string())?;
+    let canonical = std::fs::canonicalize(&path).map_err(|error| error.to_string())?;
+    if !canonical.is_dir() {
+        return Err("the selected output folder is not a directory".to_string());
+    }
+    state.approve_output_dir(canonical.clone());
+    Ok(Some(canonical.display().to_string()))
 }
 
 #[tauri::command]
@@ -493,7 +540,7 @@ async fn download_update(version: String, asset: UpdateAsset) -> Result<UpdateDo
                 path: destination.display().to_string(),
             });
         }
-        download_asset(&asset, &destination).map_err(|error| error.to_string())?;
+        download_asset(&destination, &asset).map_err(|error| error.to_string())?;
         verify_downloaded_asset(&destination, &asset, key).map_err(|error| error.to_string())?;
         Ok(UpdateDownload {
             version,
@@ -616,32 +663,75 @@ fn restart_app(app: tauri::AppHandle) {
     app.restart();
 }
 
-fn separation_dir(root: Option<PathBuf>) -> PathBuf {
-    let base = root.unwrap_or_else(|| {
-        dirs::data_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Timbre")
-            .join("separations")
-    });
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or(0);
-    base.join(format!("run-{stamp}"))
+fn app_data_root() -> PathBuf {
+    dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("Timbre")
 }
 
-fn music_separation_dir(root: Option<PathBuf>) -> PathBuf {
-    let base = root.unwrap_or_else(|| {
-        dirs::data_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("Timbre")
-            .join("music-separations")
-    });
+fn app_temp_root() -> PathBuf {
+    std::env::temp_dir().join("Timbre")
+}
+
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    path == root || path.starts_with(root)
+}
+
+/// A custom output root is trusted only when it lives under Timbre's own
+/// storage or the user explicitly selected it through the folder picker.
+fn is_allowed_output_root(path: &Path, approved: &HashSet<PathBuf>) -> bool {
+    let Some(canonical) = std::fs::canonicalize(path).ok() else {
+        return false;
+    };
+    if !canonical.is_absolute() {
+        return false;
+    }
+    for root in [app_data_root(), app_temp_root()] {
+        if std::fs::canonicalize(root)
+            .ok()
+            .is_some_and(|root| path_is_within(&canonical, &root))
+        {
+            return true;
+        }
+    }
+    approved
+        .iter()
+        .any(|root| path_is_within(&canonical, root))
+}
+
+fn validate_output_root(value: &str, approved: &HashSet<PathBuf>) -> Result<PathBuf, String> {
+    let root = PathBuf::from(value);
+    if !root.is_absolute() {
+        return Err("the output folder must be an absolute path".to_string());
+    }
+    if !is_allowed_output_root(&root, approved) {
+        return Err(
+            "the output folder was not selected through the folder picker; choose it in Settings"
+                .to_string(),
+        );
+    }
+    std::fs::canonicalize(&root).map_err(|error| error.to_string())
+}
+
+fn separation_output_dir(
+    default_subdir: &str,
+    settings: &TimbreSettings,
+    approved: &HashSet<PathBuf>,
+) -> Result<PathBuf, String> {
+    let base = match settings
+        .output_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        Some(value) => validate_output_root(value, approved)?,
+        None => app_data_root().join(default_subdir),
+    };
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    base.join(format!("run-{stamp}"))
+    Ok(base.join(format!("run-{stamp}")))
 }
 
 /// Decode a media file into a float PCM WAV.
@@ -691,18 +781,18 @@ fn decode_to_wav(
 #[tauri::command]
 async fn run_separation(
     app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
     model_path: String,
     input_path: String,
-    output_dir: Option<String>,
 ) -> Result<SeparationOutcome, String> {
+    let approved = state.approved_output_dirs();
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TimbreSettings::load();
-        let output_dir = output_dir
-            .map(PathBuf::from)
-            .unwrap_or_else(|| separation_dir(settings.output_dir.clone().map(PathBuf::from)));
+        let settings = TimbreSettings::load().unwrap_or_default();
+        let output_dir = separation_output_dir("separations", &settings, &approved)?;
         std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
-        // The asset protocol only serves the app's own storage. A custom output
-        // folder is outside that scope, so grant just this run's folder.
+        // The asset protocol only serves the app's own storage. A validated
+        // custom output folder is outside that scope, so grant just this run's
+        // folder.
         app.asset_protocol_scope()
             .allow_directory(&output_dir, false)
             .map_err(|error| format!("could not expose the output folder for playback: {error}"))?;
@@ -755,13 +845,15 @@ async fn run_separation(
 #[tauri::command]
 async fn run_music_separation(
     app: tauri::AppHandle,
+    state: State<'_, Arc<AppState>>,
     model_path: String,
     input_path: String,
 ) -> Result<MusicSeparationOutcome, String> {
+    let approved = state.approved_output_dirs();
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TimbreSettings::load();
+        let settings = TimbreSettings::load().unwrap_or_default();
         let threads = settings.effective_threads();
-        let output_dir = music_separation_dir(settings.output_dir.clone().map(PathBuf::from));
+        let output_dir = separation_output_dir("music-separations", &settings, &approved)?;
         std::fs::create_dir_all(&output_dir).map_err(|error| error.to_string())?;
         // A custom output folder lives outside the asset protocol's static
         // scope, so grant only the folder this run writes to.
@@ -930,18 +1022,13 @@ async fn render_mix(
 async fn render_editor(
     source_path: String,
     output_path: String,
-    trim_start: f64,
-    trim_end: f64,
-    fade_in: f64,
-    fade_out: f64,
-    gain_db: f32,
+    options: timbre_engine::EditOptions,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let audio = timbre_engine::wav::read_wav(Path::new(&source_path))
             .map_err(|error| error.to_string())?;
-        let edited =
-            timbre_engine::render_edit(&audio, trim_start, trim_end, fade_in, fade_out, gain_db)
-                .map_err(|error| error.to_string())?;
+        let edited = timbre_engine::render_edit(&audio, &options)
+            .map_err(|error| error.to_string())?;
         if let Some(parent) = Path::new(&output_path).parent() {
             std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
         }
@@ -986,7 +1073,7 @@ async fn transcribe_audio(
     language: Option<String>,
 ) -> Result<timbre_asr::Transcript, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let settings = TimbreSettings::load();
+        let settings = TimbreSettings::load().unwrap_or_default();
         let threads = settings.effective_threads();
 
         // The backend wants 16 kHz mono PCM, so decode the source once into
@@ -1095,6 +1182,15 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Arc::new(AppState::default()))
         .setup(|app| {
+            if let Ok(settings) = TimbreSettings::load() {
+                if let Some(output_dir) = settings.output_dir.as_deref() {
+                    if let Ok(canonical) = std::fs::canonicalize(output_dir) {
+                        if canonical.is_dir() {
+                            app.state::<Arc<AppState>>().approve_output_dir(canonical);
+                        }
+                    }
+                }
+            }
             let _ = prune_audio_cache(&cache_audio_dir(), None, MAX_DECODED_AUDIO_FILES);
             let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/128x128.png"))?;
             if let Some(window) = app.get_webview_window("main") {
@@ -1112,6 +1208,7 @@ fn main() {
             get_settings,
             app_version,
             save_settings,
+            pick_output_folder,
             verify_model,
             import_model,
             remove_model,
@@ -1175,6 +1272,25 @@ mod tests {
         assert!(target.exists(), "the transcript file should exist");
         let written = std::fs::read_to_string(&target).expect("the file should be readable");
         assert!(written.contains("00:00:00,000 --> 00:00:02,500"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn output_root_validation_requires_picker_approval_or_app_storage() {
+        let dir = scratch_dir("output-root");
+        let canonical = std::fs::canonicalize(&dir).unwrap();
+        let mut approved = HashSet::new();
+
+        let error = validate_output_root(dir.to_str().unwrap(), &approved).unwrap_err();
+        assert!(error.contains("folder picker"), "{error}");
+        assert!(validate_output_root("relative/output", &approved).is_err());
+
+        approved.insert(canonical.clone());
+        assert_eq!(
+            validate_output_root(dir.to_str().unwrap(), &approved).unwrap(),
+            canonical
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

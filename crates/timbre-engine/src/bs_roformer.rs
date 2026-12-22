@@ -15,10 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, anyhow, bail};
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::error::{Context, EngineError, Result};
 use crate::stft::{Stft, fade_window};
 use crate::wav::{Audio, Pcm16Writer};
 
@@ -55,14 +55,32 @@ pub struct BsRoformerModel {
 }
 
 impl BsRoformerModel {
+    /// Load a BS-RoFormer ONNX model for inference.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::Model`] when the ONNX Runtime session cannot be
+    /// configured or the model file cannot be loaded.
     pub fn load(path: &Path, threads: usize) -> Result<Self> {
         let threads = threads.max(1);
         let session = Session::builder()
-            .context("could not create the ONNX Runtime session builder")?
+            .map_err(|error| {
+                EngineError::Model(format!(
+                    "could not create the ONNX Runtime session builder: {error}"
+                ))
+            })?
             .with_intra_threads(threads)
-            .context("could not set the ONNX Runtime thread count")?
+            .map_err(|error| {
+                EngineError::Model(format!(
+                    "could not set the ONNX Runtime thread count: {error}"
+                ))
+            })?
             .commit_from_file(path)
-            .with_context(|| format!("could not load BS-RoFormer model {}", path.display()))?;
+            .map_err(|error| {
+                EngineError::Model(format!(
+                    "could not load BS-RoFormer model {}: {error}",
+                    path.display()
+                ))
+            })?;
         Ok(Self { session, threads })
     }
 
@@ -74,6 +92,13 @@ impl BsRoformerModel {
     /// (drums, bass, other, vocals). Intermediate audio is streamed through
     /// temporary float files so memory stays bounded by the chunk window
     /// instead of the full track length.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::UnsupportedSampleRate`] for non-44.1 kHz input,
+    /// [`EngineError::InvalidOptions`] for an invalid overlap, [`EngineError::InvalidAudio`]
+    /// for empty audio, [`EngineError::Cancelled`] when cancelled, and
+    /// [`EngineError::Inference`] or [`EngineError::Io`] for model and file
+    /// failures.
     pub fn separate_to_files<F>(
         &mut self,
         input: &Audio,
@@ -85,21 +110,25 @@ impl BsRoformerModel {
         F: FnMut(f32, &str),
     {
         if input.sample_rate != MUSIC_SAMPLE_RATE {
-            bail!(
-                "BS-RoFormer expects 44.1 kHz audio, got {} Hz. Convert the file first (FFmpeg: -ar 44100).",
-                input.sample_rate
-            );
+            return Err(EngineError::UnsupportedSampleRate {
+                model: "BS-RoFormer",
+                expected_label: "44.1 kHz",
+                expected: MUSIC_SAMPLE_RATE,
+                actual: input.sample_rate,
+            });
         }
 
         let stereo = input.stereo()?;
         if stereo.channels.iter().all(|channel| channel.is_empty()) {
-            bail!("audio input is empty");
+            return Err(EngineError::InvalidAudio("audio input is empty".into()));
         }
 
         let chunk_samples = (CHUNK_SECONDS * MUSIC_SAMPLE_RATE as f64).round() as usize;
         let hop_samples = (options.hop_seconds * MUSIC_SAMPLE_RATE as f64).round() as usize;
         if hop_samples == 0 || hop_samples >= chunk_samples {
-            bail!("music overlap must be smaller than the chunk size");
+            return Err(EngineError::InvalidOptions(
+                "music overlap must be smaller than the chunk size".into(),
+            ));
         }
 
         let length = stereo.channels[0].len();
@@ -153,29 +182,42 @@ impl BsRoformerModel {
             }
         }
 
-        let real_tensor = Tensor::from_array(([1usize, 2, BINS, FRAMES], real))
-            .context("could not build BS-RoFormer real input")?;
-        let imag_tensor = Tensor::from_array(([1usize, 2, BINS, FRAMES], imag))
-            .context("could not build BS-RoFormer imaginary input")?;
+        let real_tensor = Tensor::from_array(([1usize, 2, BINS, FRAMES], real)).map_err(|error| {
+            EngineError::Inference(format!("could not build BS-RoFormer real input: {error}"))
+        })?;
+        let imag_tensor = Tensor::from_array(([1usize, 2, BINS, FRAMES], imag)).map_err(|error| {
+            EngineError::Inference(format!(
+                "could not build BS-RoFormer imaginary input: {error}"
+            ))
+        })?;
         let outputs = self
             .session
             .run(ort::inputs!["spec_real" => real_tensor, "spec_imag" => imag_tensor])
-            .context("BS-RoFormer inference failed")?;
+            .map_err(|error| {
+                EngineError::Inference(format!("BS-RoFormer inference failed: {error}"))
+            })?;
 
         let (shape, real_data) = outputs["out_spec_real"]
             .try_extract_tensor::<f32>()
-            .context("BS-RoFormer real output is not a float tensor")?;
+            .map_err(|error| {
+                EngineError::Inference(format!(
+                    "BS-RoFormer real output is not a float tensor: {error}"
+                ))
+            })?;
         let (_, imag_data) = outputs["out_spec_imag"]
             .try_extract_tensor::<f32>()
-            .context("BS-RoFormer imaginary output is not a float tensor")?;
+            .map_err(|error| {
+                EngineError::Inference(format!(
+                    "BS-RoFormer imaginary output is not a float tensor: {error}"
+                ))
+            })?;
 
         let expected = STEMS * 2 * BINS * FRAMES;
         if real_data.len() != expected || imag_data.len() != expected {
-            bail!(
+            return Err(EngineError::Inference(format!(
                 "BS-RoFormer returned shapes {:?}; expected {} floats per output",
-                shape,
-                expected
-            );
+                shape, expected
+            )));
         }
 
         let mut out_real = vec![vec![Vec::new(); 2]; STEMS];
@@ -193,7 +235,7 @@ impl BsRoformerModel {
 
 fn check_cancelled(cancel: Option<&AtomicBool>) -> Result<()> {
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-        bail!("music separation cancelled");
+        return Err(EngineError::Cancelled);
     }
     Ok(())
 }
@@ -295,21 +337,25 @@ impl StreamingOverlapAdd {
     {
         let chunk_len = chunk_weights.len();
         if chunk_len == 0 {
-            bail!("cannot overlap-add an empty chunk");
+            return Err(EngineError::InvalidOptions(
+                "cannot overlap-add an empty chunk".into(),
+            ));
         }
         if flush_len > chunk_len {
-            bail!("cannot finalize more samples than the chunk contains");
+            return Err(EngineError::InvalidOptions(
+                "cannot finalize more samples than the chunk contains".into(),
+            ));
         }
         for (stem, channels) in weighted.iter().enumerate() {
             for (channel, samples) in channels.iter().enumerate() {
                 if samples.len() != chunk_len {
-                    bail!(
+                    return Err(EngineError::InvalidOptions(format!(
                         "stem {} channel {} chunk has {} samples, expected {}",
                         stem,
                         channel,
                         samples.len(),
                         chunk_len
-                    );
+                    )));
                 }
             }
         }
@@ -343,7 +389,9 @@ impl StreamingOverlapAdd {
                 .flat_map(|channels| channels.iter())
                 .any(|buffer| !buffer[i].is_finite())
             {
-                bail!("BS-RoFormer produced a non-finite sample");
+                return Err(EngineError::Inference(
+                    "BS-RoFormer produced a non-finite sample".into(),
+                ));
             }
         }
 
@@ -402,7 +450,7 @@ impl TempStemWriter {
         }
         let files: [BufWriter<File>; STEMS] = files
             .try_into()
-            .map_err(|_| anyhow!("expected {STEMS} temporary stem files"))?;
+            .map_err(|_| EngineError::InvalidOptions(format!("expected {STEMS} temporary stem files")))?;
         Ok(Self {
             files,
             overlap: StreamingOverlapAdd::new(),
@@ -493,7 +541,9 @@ fn write_final_outputs(
                     sample_bytes[3],
                 ]);
                 if !sample.is_finite() {
-                    bail!("BS-RoFormer produced a non-finite sample");
+                    return Err(EngineError::Inference(
+                        "BS-RoFormer produced a non-finite sample".into(),
+                    ));
                 }
                 samples.push(sample);
             }
@@ -658,7 +708,11 @@ mod tests {
                     &mut writer,
                     Some(cancel.as_ref()),
                     &mut |_, _| {},
-                    |_| bail!("inference ran despite cancellation"),
+                    |_| {
+                        Err(EngineError::InvalidOptions(
+                            "inference ran despite cancellation".into(),
+                        ))
+                    },
                 )
             })();
             let error = result.unwrap_err().to_string();

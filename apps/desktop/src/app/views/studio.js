@@ -388,7 +388,6 @@ export async function runStudioSeparation() {
     studio.result = await invoke(config.command, {
       modelPath,
       inputPath: studio.inputPath,
-      outputDir: null,
     });
     studio.progress = 1;
     studio.stage = "Done";

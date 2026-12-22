@@ -6,10 +6,10 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
 use ort::session::Session;
 use ort::value::Tensor;
 
+use crate::error::{EngineError, Result};
 use crate::stft::Spectrum;
 
 pub struct BanditModel {
@@ -18,14 +18,32 @@ pub struct BanditModel {
 }
 
 impl BanditModel {
+    /// Load a Bandit ONNX model for inference.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::Model`] when the ONNX Runtime session cannot be
+    /// configured or the model file cannot be loaded.
     pub fn load(path: &Path, threads: usize) -> Result<Self> {
         let threads = threads.max(1);
         let session = Session::builder()
-            .context("could not create the ONNX Runtime session builder")?
+            .map_err(|error| {
+                EngineError::Model(format!(
+                    "could not create the ONNX Runtime session builder: {error}"
+                ))
+            })?
             .with_intra_threads(threads)
-            .context("could not set the ONNX Runtime thread count")?
+            .map_err(|error| {
+                EngineError::Model(format!(
+                    "could not set the ONNX Runtime thread count: {error}"
+                ))
+            })?
             .commit_from_file(path)
-            .with_context(|| format!("could not load Bandit model {}", path.display()))?;
+            .map_err(|error| {
+                EngineError::Model(format!(
+                    "could not load Bandit model {}: {error}",
+                    path.display()
+                ))
+            })?;
         Ok(BanditModel { session, threads })
     }
 
@@ -35,6 +53,11 @@ impl BanditModel {
 
     /// Run one chunk and return the three masks laid out
     /// `[3][bins][frames][2]`.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::Inference`] when the input tensor cannot be built,
+    /// ONNX Runtime fails, or the output shape is not the expected
+    /// `[1, 3, bins, frames, 2]`.
     pub fn run(&mut self, spec: &Spectrum, model_scale: f32) -> Result<Vec<f32>> {
         let bins = spec.bins;
         let frames = spec.frames;
@@ -48,28 +71,29 @@ impl BanditModel {
             }
         }
 
-        let tensor = Tensor::from_array(([1usize, bins, frames, 2], input))
-            .context("could not build the Bandit input tensor")?;
+        let tensor = Tensor::from_array(([1usize, bins, frames, 2], input)).map_err(|error| {
+            EngineError::Inference(format!("could not build the Bandit input tensor: {error}"))
+        })?;
         let outputs = self
             .session
             .run(ort::inputs![tensor])
-            .context("Bandit inference failed")?;
+            .map_err(|error| EngineError::Inference(format!("Bandit inference failed: {error}")))?;
 
         let output = &outputs[0];
-        let (shape, data) = output
-            .try_extract_tensor::<f32>()
-            .context("Bandit output is not a float tensor")?;
+        let (shape, data) = output.try_extract_tensor::<f32>().map_err(|error| {
+            EngineError::Inference(format!("Bandit output is not a float tensor: {error}"))
+        })?;
 
         let expected = 3 * bins * frames * 2;
         if data.len() != expected {
-            bail!(
+            return Err(EngineError::Inference(format!(
                 "Bandit returned {} floats with shape {:?}; expected {} ([1,3,{}, {},2])",
                 data.len(),
                 shape,
                 expected,
                 bins,
                 frames
-            );
+            )));
         }
 
         Ok(data.to_vec())

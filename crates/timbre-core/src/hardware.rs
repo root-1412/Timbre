@@ -86,8 +86,8 @@ impl HardwareProfile {
     /// Probe the current machine.
     ///
     /// On Android the shell should build the profile from the Kotlin values and
-    /// call [`HardwareProfile::new`] instead, because Android hides some of the
-    /// information from `/proc`.
+    /// call [`HardwareProfile::normalize`] instead, because Android hides some
+    /// of the information from `/proc`.
     pub fn detect() -> Self {
         let mut system = System::new();
         system.refresh_memory();
@@ -105,44 +105,28 @@ impl HardwareProfile {
 
         let free_disk_mb = free_disk_mb();
 
-        HardwareProfile::new(
-            current_os(),
-            current_arch(),
+        let mut profile = HardwareProfile {
+            os: current_os().to_string(),
+            arch: current_arch().to_string(),
             cpu_brand,
             physical_cores,
             logical_cores,
             total_ram_mb,
             available_ram_mb,
             free_disk_mb,
-            CpuFeatures::detect(),
-        )
+            is_low_ram_device: false,
+            cpu_features: CpuFeatures::detect(),
+        };
+        profile.normalize();
+        profile
     }
 
-    /// Build a profile from values supplied by a platform shell.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        os: impl Into<String>,
-        arch: impl Into<String>,
-        cpu_brand: impl Into<String>,
-        physical_cores: usize,
-        logical_cores: usize,
-        total_ram_mb: u64,
-        available_ram_mb: u64,
-        free_disk_mb: u64,
-        cpu_features: CpuFeatures,
-    ) -> Self {
-        HardwareProfile {
-            os: os.into(),
-            arch: arch.into(),
-            cpu_brand: cpu_brand.into(),
-            physical_cores: physical_cores.max(1),
-            logical_cores: logical_cores.max(1),
-            total_ram_mb,
-            available_ram_mb,
-            free_disk_mb,
-            is_low_ram_device: total_ram_mb < 4096,
-            cpu_features,
-        }
+    /// Clamp core counts and derive `is_low_ram_device` from a profile built
+    /// field-by-field by a platform shell or test.
+    pub fn normalize(&mut self) {
+        self.physical_cores = self.physical_cores.max(1);
+        self.logical_cores = self.logical_cores.max(1);
+        self.is_low_ram_device = self.total_ram_mb < 4096;
     }
 
     /// The key used by the model catalog, e.g. `linux-x86_64` or `android-arm64`.
@@ -246,19 +230,28 @@ mod tests {
         assert!(!hw.platform_key().is_empty());
     }
 
+    fn test_profile(total_ram_mb: u64) -> HardwareProfile {
+        let mut hw = HardwareProfile {
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            cpu_brand: "test".into(),
+            physical_cores: 2,
+            logical_cores: 4,
+            total_ram_mb,
+            available_ram_mb: 1024,
+            free_disk_mb: 10_000,
+            is_low_ram_device: false,
+            cpu_features: CpuFeatures::default(),
+        };
+        hw.normalize();
+        hw
+    }
+
     #[test]
     fn current_platform_key_matches_profile_key() {
-        let hw = HardwareProfile::new(
-            current_os(),
-            current_arch(),
-            "test",
-            1,
-            1,
-            1024,
-            512,
-            1024,
-            CpuFeatures::default(),
-        );
+        let mut hw = test_profile(1024);
+        hw.os = current_os().into();
+        hw.arch = current_arch().into();
         assert_eq!(hw.platform_key(), current_platform_key());
     }
 
@@ -272,17 +265,17 @@ mod tests {
 
     #[test]
     fn low_ram_flag() {
-        let hw = HardwareProfile::new(
-            "linux",
-            "x86_64",
-            "test",
-            2,
-            4,
-            2048,
-            1024,
-            10_000,
-            CpuFeatures::default(),
-        );
-        assert!(hw.is_low_ram_device);
+        assert!(test_profile(2048).is_low_ram_device);
+        assert!(!test_profile(8192).is_low_ram_device);
+    }
+
+    #[test]
+    fn normalize_clamps_zero_core_counts() {
+        let mut hw = test_profile(8192);
+        hw.physical_cores = 0;
+        hw.logical_cores = 0;
+        hw.normalize();
+        assert_eq!(hw.physical_cores, 1);
+        assert_eq!(hw.logical_cores, 1);
     }
 }

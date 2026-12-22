@@ -4,8 +4,7 @@
 //! frame 0, a positive offset adds leading silence, and a negative offset trims
 //! the leading source samples. All stems must share one sample rate.
 
-use anyhow::{Result, bail};
-
+use crate::error::{EngineError, Result};
 use crate::wav::Audio;
 
 pub struct MixInput {
@@ -15,22 +14,33 @@ pub struct MixInput {
     pub offset_ms: f64,
 }
 
+/// Render stems onto a shared timeline as stereo 32-bit float audio.
+///
+/// # Errors
+/// Returns [`EngineError::InvalidOptions`] for an empty stem list,
+/// [`EngineError::SampleRateMismatch`] when stems disagree on sample rate,
+/// and [`EngineError::InvalidAudio`] when a stem has no channels or mismatched
+/// channel lengths.
 pub fn render_mix(stems: &[MixInput], master_gain_db: f32) -> Result<Audio> {
     let Some(first) = stems.first() else {
-        bail!("mix needs at least one stem");
+        return Err(EngineError::InvalidOptions(
+            "mix needs at least one stem".into(),
+        ));
     };
     let sample_rate = first.audio.sample_rate;
     for stem in &stems[1..] {
         if stem.audio.sample_rate != sample_rate {
-            bail!(
-                "all stems must share one sample rate (got {} Hz and {} Hz)",
-                sample_rate,
-                stem.audio.sample_rate
-            );
+            return Err(EngineError::SampleRateMismatch {
+                expected: sample_rate,
+                actual: stem.audio.sample_rate,
+            });
         }
     }
     if stems.iter().any(|stem| stem.audio.channels.is_empty()) {
-        bail!("audio has no channels");
+        return Err(EngineError::InvalidAudio("audio has no channels".into()));
+    }
+    for stem in stems {
+        stem.audio.validate_channel_lengths()?;
     }
 
     let offset_frames =

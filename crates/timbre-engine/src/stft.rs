@@ -41,6 +41,11 @@ pub struct Stft {
 }
 
 impl Stft {
+    /// Create a normalized STFT plan.
+    ///
+    /// # Panics
+    /// Panics if `n_fft` is not a power of two, or if `hop` is zero or larger
+    /// than `n_fft`.
     pub fn new(n_fft: usize, hop: usize) -> Self {
         assert!(n_fft.is_power_of_two(), "n_fft must be a power of two");
         assert!(hop > 0 && hop <= n_fft);
@@ -74,6 +79,9 @@ impl Stft {
     }
 
     /// STFT with no `1/sqrt(N)` scaling, matching `torch.stft(..., normalized=False)`.
+    ///
+    /// # Panics
+    /// Panics under the same conditions as [`Stft::new`].
     pub fn new_unnormalized(n_fft: usize, hop: usize) -> Self {
         let mut stft = Self::new(n_fft, hop);
         stft.fft_scale = 1.0;
@@ -101,6 +109,12 @@ impl Stft {
 
     /// Compute the orthonormal STFT of `x`. `x` should be at least `n_fft`
     /// samples long (the pipeline pads short chunks).
+    ///
+    /// # Panics
+    /// Panics if `x.len()` is smaller than `self.n_fft` (and, through the
+    /// internal reflect padding, when `x` cannot supply `n_fft / 2` mirrored
+    /// samples, which the length check above already prevents for valid
+    /// plans).
     pub fn forward(&self, x: &[f32]) -> Spectrum {
         assert!(
             x.len() >= self.n_fft,
@@ -136,6 +150,9 @@ impl Stft {
 
     /// Apply a complex mask laid out `[bins][frames][2]` and reconstruct
     /// exactly `length` samples.
+    ///
+    /// # Panics
+    /// Panics if `mask.len()` is smaller than `spec.bins * spec.frames * 2`.
     pub fn inverse(&self, spec: &Spectrum, mask: &[f32], length: usize) -> Vec<f32> {
         assert!(
             mask.len() >= spec.bins * spec.frames * 2,
@@ -190,6 +207,10 @@ impl Stft {
     ///
     /// `re` and `im` are laid out `[bins][frames]`. This is used by models
     /// that return the masked spectrum itself (BS-RoFormer) rather than a mask.
+    ///
+    /// # Panics
+    /// Panics if either `re.len()` or `im.len()` is smaller than
+    /// `spec.bins * spec.frames`.
     pub fn inverse_from_spectrum(
         &self,
         spec: &Spectrum,

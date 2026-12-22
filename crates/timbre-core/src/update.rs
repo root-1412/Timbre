@@ -190,15 +190,15 @@ pub fn verify_downloaded_asset(
     verify_asset_signature(asset, public_key_hex)
 }
 
-/// Download an update artifact to `destination`, refusing responses larger
+/// Download `asset` to `destination`, refusing responses larger
 /// than `max_bytes`, and verify it before exposing the file at its final path.
 ///
 /// The response is streamed to a sibling `.part` file so a failed or tampered
 /// download never replaces an existing artifact. A `size_bytes` value of `0`
 /// or `None` means the manifest did not declare a size.
 pub fn download_asset_with_limit(
-    asset: &UpdateAsset,
     destination: &Path,
+    asset: &UpdateAsset,
     max_bytes: u64,
 ) -> Result<(), UpdateError> {
     if let Some(declared) = asset.size_bytes.filter(|size| *size > 0) {
@@ -257,8 +257,8 @@ pub fn download_asset_with_limit(
 }
 
 /// Download `asset` to `destination` using the default 512 MB limit.
-pub fn download_asset(asset: &UpdateAsset, destination: &Path) -> Result<(), UpdateError> {
-    download_asset_with_limit(asset, destination, MAX_UPDATE_DOWNLOAD_BYTES)
+pub fn download_asset(destination: &Path, asset: &UpdateAsset) -> Result<(), UpdateError> {
+    download_asset_with_limit(destination, asset, MAX_UPDATE_DOWNLOAD_BYTES)
 }
 
 fn parse_version(value: &str) -> Result<semver::Version, UpdateError> {
@@ -425,7 +425,7 @@ mod tests {
         let destination = directory.path().join("Timbre.AppImage");
         let part = destination.with_file_name("Timbre.AppImage.part");
 
-        let error = download_asset_with_limit(&asset, &destination, 3).unwrap_err();
+        let error = download_asset_with_limit(&destination, &asset, 3).unwrap_err();
 
         assert!(
             matches!(error, UpdateError::TooLarge { limit: 3 }),
@@ -448,7 +448,7 @@ mod tests {
         let destination = directory.path().join("Timbre.AppImage");
         let part = destination.with_file_name("Timbre.AppImage.part");
 
-        let error = download_asset_with_limit(&asset, &destination, 3).unwrap_err();
+        let error = download_asset_with_limit(&destination, &asset, 3).unwrap_err();
 
         assert!(
             matches!(error, UpdateError::TooLarge { limit: 3 }),
@@ -466,7 +466,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let destination = directory.path().join("nested").join("Timbre.AppImage");
 
-        download_asset(&asset, &destination).unwrap();
+        download_asset(&destination, &asset).unwrap();
 
         assert_eq!(std::fs::read(&destination).unwrap(), body);
     }
@@ -479,7 +479,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let destination = directory.path().join("Timbre.AppImage");
 
-        let error = download_asset(&asset, &destination).unwrap_err();
+        let error = download_asset(&destination, &asset).unwrap_err();
 
         assert!(matches!(error, UpdateError::HashMismatch { .. }));
         assert!(!destination.exists());
@@ -494,7 +494,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let destination = directory.path().join("Timbre.AppImage");
 
-        let error = download_asset(&asset, &destination).unwrap_err();
+        let error = download_asset(&destination, &asset).unwrap_err();
 
         assert!(matches!(error, UpdateError::SizeMismatch { .. }));
         assert!(!destination.exists());
@@ -507,7 +507,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let destination = directory.path().join("Timbre.AppImage");
 
-        let error = download_asset(&asset, &destination).unwrap_err();
+        let error = download_asset(&destination, &asset).unwrap_err();
 
         assert!(matches!(error, UpdateError::Http(_)));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);

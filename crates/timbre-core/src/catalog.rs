@@ -69,7 +69,7 @@ impl fmt::Display for Task {
 }
 
 impl FromStr for Task {
-    type Err = String;
+    type Err = CatalogError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.trim().to_ascii_lowercase().as_str() {
@@ -78,9 +78,7 @@ impl FromStr for Task {
             "denoise" | "enhance" => Ok(Task::Denoise),
             "transcription" | "transcribe" | "speech-to-text" => Ok(Task::Transcription),
             "text-prompt-separation" | "sam" | "text-prompt" => Ok(Task::TextPromptSeparation),
-            other => Err(format!(
-                "unknown task `{other}` (try clean-media, music-4stem, denoise, transcription, text-prompt-separation)"
-            )),
+            other => Err(CatalogError::UnknownTask(other.to_string())),
         }
     }
 }
@@ -122,6 +120,21 @@ impl fmt::Display for Engine {
             Engine::Whisper => "whisper",
             Engine::Cohere => "cohere",
         })
+    }
+}
+
+impl FromStr for Engine {
+    type Err = CatalogError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "onnx" => Ok(Engine::Onnx),
+            "gguf" => Ok(Engine::Gguf),
+            "native" => Ok(Engine::Native),
+            "whisper" => Ok(Engine::Whisper),
+            "cohere" => Ok(Engine::Cohere),
+            other => Err(CatalogError::UnknownEngine(other.to_string())),
+        }
     }
 }
 
@@ -229,6 +242,10 @@ pub enum CatalogError {
     Empty,
     #[error("catalog schema version {found} is newer than supported ({supported})")]
     UnsupportedSchema { found: u32, supported: u32 },
+    #[error("unknown task `{0}` (try clean-media, music-4stem, denoise, transcription, text-prompt-separation)")]
+    UnknownTask(String),
+    #[error("unknown engine `{0}` (try onnx, gguf, native, whisper, cohere)")]
+    UnknownEngine(String),
 }
 
 pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
@@ -306,6 +323,32 @@ mod tests {
             let parsed: Task = task.short().parse().unwrap();
             assert_eq!(parsed, task);
         }
+    }
+
+    #[test]
+    fn engine_round_trip() {
+        for engine in [
+            Engine::Onnx,
+            Engine::Gguf,
+            Engine::Native,
+            Engine::Whisper,
+            Engine::Cohere,
+        ] {
+            let parsed: Engine = engine.to_string().parse().unwrap();
+            assert_eq!(parsed, engine);
+        }
+    }
+
+    #[test]
+    fn unknown_catalog_enums_return_typed_errors() {
+        assert!(matches!(
+            "nope".parse::<Task>(),
+            Err(CatalogError::UnknownTask(value)) if value == "nope"
+        ));
+        assert!(matches!(
+            "nope".parse::<Engine>(),
+            Err(CatalogError::UnknownEngine(value)) if value == "nope"
+        ));
     }
 
     #[test]

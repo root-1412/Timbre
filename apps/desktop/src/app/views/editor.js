@@ -368,11 +368,13 @@ async function exportEdit() {
     await invoke("render_editor", {
       sourcePath: editor.decodedPath,
       outputPath,
-      trimStart: region.start / 1000,
-      trimEnd: region.end / 1000,
-      fadeIn: editor.fadeIn,
-      fadeOut: editor.fadeOut,
-      gainDb: editor.gainDb,
+      options: {
+        trimStart: region.start / 1000,
+        trimEnd: region.end / 1000,
+        fadeIn: editor.fadeIn,
+        fadeOut: editor.fadeOut,
+        gainDb: editor.gainDb,
+      },
     });
     toast("Edit exported.", "success");
   } catch (error) {

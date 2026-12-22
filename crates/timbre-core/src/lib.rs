@@ -30,5 +30,5 @@ pub use catalog::{Engine, ModelCatalog, ModelEntry, ModelFile, Requirements, Tas
 pub use hardware::{CpuFeatures, HardwareProfile, current_platform_key};
 pub use modelstore::{InstalledModel, ModelStore, ModelStoreError};
 pub use recommend::{Recommendation, Recommender, Verdict};
-pub use settings::TimbreSettings;
+pub use settings::{SettingsError, TimbreSettings};
 pub use update::{UpdateAsset, UpdateError, UpdateManifest, download_asset};

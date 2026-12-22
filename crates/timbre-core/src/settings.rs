@@ -3,6 +3,25 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Failure modes when reading persisted settings.
+#[derive(Debug, thiserror::Error)]
+pub enum SettingsError {
+    #[error("settings file {} does not exist", .path.display())]
+    NotFound { path: PathBuf },
+    #[error("could not read settings {}: {source}", .path.display())]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("could not parse settings {}: {source}", .path.display())]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
 fn default_processing_threads() -> usize {
     4
 }
@@ -33,7 +52,14 @@ impl TimbreSettings {
             .join("settings.json")
     }
 
-    pub fn load() -> Self {
+    /// Load settings from the default path, distinguishing missing files from
+    /// corrupt or unreadable files so callers can choose their own fallback.
+    ///
+    /// # Errors
+    /// Returns [`SettingsError::NotFound`] when the file does not exist,
+    /// [`SettingsError::Read`] for other I/O failures, and
+    /// [`SettingsError::Parse`] when the file contains invalid JSON.
+    pub fn load() -> Result<Self, SettingsError> {
         Self::load_from(&Self::default_path())
     }
 
@@ -41,11 +67,31 @@ impl TimbreSettings {
         self.save_to(&Self::default_path())
     }
 
-    pub fn load_from(path: &Path) -> Self {
-        fs::read_to_string(path)
-            .ok()
-            .and_then(|contents| serde_json::from_str(&contents).ok())
-            .unwrap_or_default()
+    /// Load settings from `path`.
+    ///
+    /// # Errors
+    /// Returns [`SettingsError::NotFound`] when the file does not exist,
+    /// [`SettingsError::Read`] for other I/O failures, and
+    /// [`SettingsError::Parse`] when the file contains invalid JSON.
+    pub fn load_from(path: &Path) -> Result<Self, SettingsError> {
+        let contents = match fs::read_to_string(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SettingsError::NotFound {
+                    path: path.to_path_buf(),
+                });
+            }
+            Err(source) => {
+                return Err(SettingsError::Read {
+                    path: path.to_path_buf(),
+                    source,
+                });
+            }
+        };
+        serde_json::from_str(&contents).map_err(|source| SettingsError::Parse {
+            path: path.to_path_buf(),
+            source,
+        })
     }
 
     pub fn save_to(&self, path: &Path) -> std::io::Result<()> {
@@ -85,27 +131,34 @@ mod tests {
         };
 
         settings.save_to(&path).unwrap();
-        let loaded = TimbreSettings::load_from(&path);
+        let loaded = TimbreSettings::load_from(&path).unwrap();
 
         assert_eq!(loaded, settings);
     }
 
     #[test]
-    fn missing_file_returns_defaults() {
+    fn missing_file_reports_not_found() {
         let dir = tempfile::tempdir().unwrap();
-        let loaded = TimbreSettings::load_from(&dir.path().join("missing.json"));
-        assert_eq!(loaded, TimbreSettings::default());
+        let error = TimbreSettings::load_from(&dir.path().join("missing.json")).unwrap_err();
+        assert!(matches!(error, SettingsError::NotFound { .. }), "{error}");
     }
 
     #[test]
-    fn malformed_json_returns_defaults() {
+    fn malformed_json_reports_parse_error() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
         fs::write(&path, "{ not valid json").unwrap();
 
-        let loaded = TimbreSettings::load_from(&path);
+        let error = TimbreSettings::load_from(&path).unwrap_err();
 
-        assert_eq!(loaded, TimbreSettings::default());
+        assert!(matches!(error, SettingsError::Parse { .. }), "{error}");
+    }
+
+    #[test]
+    fn unreadable_path_reports_read_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let error = TimbreSettings::load_from(dir.path()).unwrap_err();
+        assert!(matches!(error, SettingsError::Read { .. }), "{error}");
     }
 
     #[test]

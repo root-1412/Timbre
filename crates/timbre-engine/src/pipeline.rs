@@ -6,9 +6,8 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
-
 use crate::bandit::BanditModel;
+use crate::error::{Context, EngineError, Result};
 use crate::stft::{Stft, fade_window};
 use crate::wav::{self, Audio};
 
@@ -43,6 +42,11 @@ pub struct SeparationResult {
 /// Separate a 48 kHz WAV into dialogue, music, effects and a clean mix.
 ///
 /// `progress` receives `(fraction, stage)` as work advances.
+///
+/// # Errors
+/// Returns [`EngineError`] if the input is not 48 kHz audio, the separation
+/// options are invalid, the model cannot be loaded, inference fails, or the
+/// resulting stems cannot be written to `output_dir`.
 pub fn separate_file<F>(
     model_path: &Path,
     input_path: &Path,
@@ -56,10 +60,12 @@ where
     let input = wav::read_wav(input_path)
         .with_context(|| format!("could not read {}", input_path.display()))?;
     if input.sample_rate != SAMPLE_RATE {
-        bail!(
-            "Bandit expects 48 kHz audio, got {} Hz. Convert the file first (FFmpeg: -ar 48000).",
-            input.sample_rate
-        );
+        return Err(EngineError::UnsupportedSampleRate {
+            model: "Bandit",
+            expected_label: "48 kHz",
+            expected: SAMPLE_RATE,
+            actual: input.sample_rate,
+        });
     }
 
     let stereo = input.stereo()?;
@@ -68,7 +74,9 @@ where
     let chunk = (options.chunk_seconds * SAMPLE_RATE as f64).round() as usize;
     let overlap = (options.overlap_seconds * SAMPLE_RATE as f64).round() as usize;
     if chunk == 0 || overlap >= chunk {
-        bail!("overlap must be smaller than the chunk size");
+        return Err(EngineError::InvalidOptions(
+            "overlap must be smaller than the chunk size".into(),
+        ));
     }
 
     let mut model = BanditModel::load(model_path, options.threads)?;
@@ -139,7 +147,9 @@ fn separate_channel(
 ) -> Result<(Vec<f32>, Vec<f32>, Vec<f32>)> {
     let n = source.len();
     if n == 0 {
-        bail!("audio channel is empty");
+        return Err(EngineError::InvalidAudio(
+            "audio channel is empty".into(),
+        ));
     }
 
     let hop = chunk - overlap;

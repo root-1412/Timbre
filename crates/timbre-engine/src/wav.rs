@@ -8,8 +8,9 @@ use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
+
+use crate::error::{Context, EngineError, Result};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Audio {
@@ -18,6 +19,16 @@ pub struct Audio {
 }
 
 impl Audio {
+    pub(crate) fn validate_channel_lengths(&self) -> Result<()> {
+        let frames = self.channels.first().map(Vec::len).unwrap_or(0);
+        if self.channels.iter().any(|channel| channel.len() != frames) {
+            return Err(EngineError::InvalidAudio(
+                "all channels must have the same length".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn frames(&self) -> usize {
         self.channels.first().map(Vec::len).unwrap_or(0)
     }
@@ -27,9 +38,14 @@ impl Audio {
     }
 
     /// Duplicate mono to stereo, keep the first two channels otherwise.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::InvalidAudio`] when the audio has no channels or
+    /// its channels have mismatched lengths.
     pub fn stereo(&self) -> Result<Audio> {
+        self.validate_channel_lengths()?;
         match self.channels.len() {
-            0 => bail!("audio has no channels"),
+            0 => Err(EngineError::InvalidAudio("audio has no channels".into())),
             1 => Ok(Audio {
                 sample_rate: self.sample_rate,
                 channels: vec![self.channels[0].clone(), self.channels[0].clone()],
@@ -43,10 +59,15 @@ impl Audio {
     }
 
     /// Average all channels sample-by-sample into a single track, keeping the sample rate.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::InvalidAudio`] when the audio has no channels or
+    /// its channels have mismatched lengths.
     pub fn mono(&self) -> Result<Audio> {
         if self.channels.is_empty() {
-            bail!("audio has no channels");
+            return Err(EngineError::InvalidAudio("audio has no channels".into()));
         }
+        self.validate_channel_lengths()?;
         let channels = self.channels.len() as f32;
         let frames = self.frames();
         let mut mixed = Vec::with_capacity(frames);
@@ -60,13 +81,22 @@ impl Audio {
         })
     }
 
+    /// Build an audio buffer, validating that channels are non-empty and equally long.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::InvalidAudio`] when `channels` is empty or its
+    /// channels have different lengths.
     pub fn from_channels(sample_rate: u32, channels: Vec<Vec<f32>>) -> Result<Self> {
         if channels.is_empty() {
-            bail!("audio needs at least one channel");
+            return Err(EngineError::InvalidAudio(
+                "audio needs at least one channel".into(),
+            ));
         }
         let frames = channels[0].len();
         if channels.iter().any(|channel| channel.len() != frames) {
-            bail!("all channels must have the same length");
+            return Err(EngineError::InvalidAudio(
+                "all channels must have the same length".into(),
+            ));
         }
         Ok(Audio {
             sample_rate,
@@ -75,6 +105,11 @@ impl Audio {
     }
 }
 
+/// Read a PCM or float WAV file into an [`Audio`] buffer.
+///
+/// # Errors
+/// Returns [`EngineError`] if the file cannot be opened or parsed, uses an
+/// unsupported bit depth, is truncated, or contains invalid channel data.
 pub fn read_wav(path: &Path) -> Result<Audio> {
     let mut reader =
         WavReader::open(path).with_context(|| format!("could not open {}", path.display()))?;
@@ -91,7 +126,7 @@ pub fn read_wav(path: &Path) -> Result<Audio> {
         }
         SampleFormat::Int => {
             if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
-                bail!("unsupported integer WAV depth: {}", spec.bits_per_sample);
+                return Err(EngineError::UnsupportedWavDepth(spec.bits_per_sample));
             }
             let max = (1i64 << (spec.bits_per_sample - 1)) as f32;
             for sample in reader.samples::<i32>() {
@@ -101,11 +136,10 @@ pub fn read_wav(path: &Path) -> Result<Audio> {
     }
 
     if interleaved.len() < frames * channels {
-        bail!(
-            "WAV is truncated: expected {} samples, got {}",
-            frames * channels,
-            interleaved.len()
-        );
+        return Err(EngineError::TruncatedWav {
+            expected: frames * channels,
+            actual: interleaved.len(),
+        });
     }
 
     let mut out = vec![Vec::with_capacity(frames); channels];
@@ -131,9 +165,16 @@ pub struct Pcm16Writer {
 }
 
 impl Pcm16Writer {
+    /// Create a 16-bit PCM WAV writer.
+    ///
+    /// # Errors
+    /// Returns [`EngineError::InvalidAudio`] for zero channels and [`EngineError`]
+    /// for filesystem or WAV header failures.
     pub fn create(path: &Path, channels: u16, sample_rate: u32) -> Result<Self> {
         if channels == 0 {
-            bail!("WAV needs at least one channel");
+            return Err(EngineError::InvalidAudio(
+                "WAV needs at least one channel".into(),
+            ));
         }
         let spec = WavSpec {
             channels,
@@ -152,6 +193,9 @@ impl Pcm16Writer {
     }
 
     /// Write interleaved samples for whole frames.
+    ///
+    /// # Errors
+    /// Returns [`EngineError`] if writing to the WAV file fails.
     pub fn write_interleaved(&mut self, samples: &[f32], gain: f32) -> Result<()> {
         for &sample in samples {
             self.write_sample(sample, gain)?;
@@ -159,13 +203,22 @@ impl Pcm16Writer {
         Ok(())
     }
 
+    /// Finalize the WAV header and close the file.
+    ///
+    /// # Errors
+    /// Returns [`EngineError`] if finalizing the WAV file fails.
     pub fn finish(self) -> Result<()> {
         self.writer.finalize()?;
         Ok(())
     }
 }
 
+/// Write an [`Audio`] buffer as 16-bit PCM WAV.
+///
+/// # Errors
+/// Returns [`EngineError`] if the channels are invalid or writing fails.
 pub fn write_pcm16(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
+    audio.validate_channel_lengths()?;
     let mut writer = Pcm16Writer::create(path, audio.channel_count() as u16, audio.sample_rate)?;
     for frame in 0..audio.frames() {
         for channel in &audio.channels {
@@ -175,7 +228,12 @@ pub fn write_pcm16(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
     writer.finish()
 }
 
+/// Write an [`Audio`] buffer as 32-bit float WAV.
+///
+/// # Errors
+/// Returns [`EngineError`] if the channels are invalid or writing fails.
 pub fn write_f32(path: &Path, audio: &Audio, gain: f32) -> Result<()> {
+    audio.validate_channel_lengths()?;
     let spec = WavSpec {
         channels: audio.channel_count() as u16,
         sample_rate: audio.sample_rate,
@@ -297,5 +355,15 @@ mod tests {
             channels: Vec::new(),
         };
         assert!(empty.mono().is_err());
+    }
+
+    #[test]
+    fn methods_reject_mismatched_channel_lengths() {
+        let audio = Audio {
+            sample_rate: 48_000,
+            channels: vec![vec![0.0, 0.0], vec![0.0]],
+        };
+        assert!(audio.stereo().is_err());
+        assert!(audio.mono().is_err());
     }
 }

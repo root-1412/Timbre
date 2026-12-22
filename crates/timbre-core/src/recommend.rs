@@ -266,22 +266,25 @@ mod tests {
     use crate::hardware::CpuFeatures;
 
     fn device(total_ram_mb: u64, available_ram_mb: u64) -> HardwareProfile {
-        HardwareProfile::new(
-            "linux",
-            "x86_64",
-            "test cpu",
-            4,
-            8,
+        let mut profile = HardwareProfile {
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            cpu_brand: "test cpu".into(),
+            physical_cores: 4,
+            logical_cores: 8,
             total_ram_mb,
             available_ram_mb,
-            50_000,
-            CpuFeatures {
+            free_disk_mb: 50_000,
+            is_low_ram_device: false,
+            cpu_features: CpuFeatures {
                 avx2: true,
                 avx512f: false,
                 fma: true,
                 neon: false,
             },
-        )
+        };
+        profile.normalize();
+        profile
     }
 
     #[test]

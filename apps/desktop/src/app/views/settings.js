@@ -1,5 +1,4 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 
 import { button, h, toast } from "../dom.js";
 import { applyAppearance } from "../state.js";
@@ -303,8 +302,8 @@ function setPreference(key, storageKey, value) {
 
 async function pickOutputFolder() {
   try {
-    const selected = await open({ directory: true, multiple: false });
-    if (!selected || Array.isArray(selected)) return;
+    const selected = await invoke("pick_output_folder");
+    if (!selected) return;
     draft.output_dir = selected;
     refs.outputDir.textContent = selected;
     refs.backendStatus.textContent = "Unsaved";

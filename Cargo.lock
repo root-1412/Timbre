@@ -1311,11 +1311,12 @@ dependencies = [
 name = "timbre-engine"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "hound",
  "ort",
  "rustfft",
+ "serde",
  "tempfile",
+ "thiserror",
 ]
 
 [[package]]
